@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#0f3a3f"/><stop offset="1" stop-color="#08181c"/></linearGradient>
+    <linearGradient id="br" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#8ff0e0"/><stop offset="1" stop-color="#2bb3a3"/></linearGradient>
+    <radialGradient id="gl" cx=".5" cy=".62" r=".45"><stop offset="0" stop-color="#ff6b8a" stop-opacity=".5"/><stop offset="1" stop-color="#ff6b8a" stop-opacity="0"/></radialGradient>
+  </defs>
+  <rect width="64" height="64" rx="15" fill="url(#bg)"/>
+  <rect x="1" y="1" width="62" height="62" rx="14" fill="none" stroke="#ffffff" stroke-opacity=".08"/>
+  <circle cx="32" cy="40" r="22" fill="url(#gl)"/>
+  <path d="M11 50V33a21 21 0 0 1 42 0v17" fill="none" stroke="url(#br)" stroke-width="5.5" stroke-linecap="round"/>
+  <path d="M20 50V36a12 12 0 0 1 24 0v14" fill="none" stroke="url(#br)" stroke-opacity=".45" stroke-width="3" stroke-linecap="round"/>
+  <path d="M32 26c-4.4 0-8 3.4-8 7.7 0 5.6 8 12.8 8 12.8s8-7.2 8-12.8c0-4.3-3.6-7.7-8-7.7z" fill="#ff6b8a"/>
+  <circle cx="32" cy="33.6" r="3" fill="#08181c"/>
+</svg>

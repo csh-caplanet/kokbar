@@ -1,0 +1,33 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "kokbar"
+version = "1.0.44"
+description = "Point at your local dev app, snap a screenshot, type a request — an on-screen bar that hands it to your AI coding session (Claude Code, Codex)."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.8"
+authors = [{ name = "kokbar contributors" }]
+keywords = ["claude-code", "codex", "ai", "devtools", "feedback", "localhost"]
+classifiers = [
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Environment :: Web Environment",
+    "Topic :: Software Development",
+]
+dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/csh-caplanet/kokbar/tree/main/kokbar"
+
+[project.scripts]
+kokbar = "kokbar_server.cli:main"
+
+[tool.setuptools]
+package-dir = { "" = "server" }
+packages = ["kokbar_server"]
+
+[tool.setuptools.package-data]
+kokbar_server = ["releases/*/*"]

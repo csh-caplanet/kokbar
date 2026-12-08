@@ -1,0 +1,11 @@
+__pycache__/
+*.pyc
+.DS_Store
+node_modules/
+.kokbar/
+.devtools/data/
+.devtools/token
+kokjip-data/
+*.log
+tests/browser/out/
+**/tests/browser/out/

@@ -1,0 +1,31 @@
+name: Feature request
+description: Suggest something new or a change
+labels: [enhancement]
+body:
+  - type: dropdown
+    id: tool
+    attributes:
+      label: Tool
+      options: [kokbar, Atelier, kokjip, more than one / not sure]
+    validations: { required: true }
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: The situation and what gets in the way today.
+    validations: { required: true }
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would help?
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: What else did you try?
+  - type: checkboxes
+    id: rules
+    attributes:
+      label: Fits the project rules
+      options:
+        - label: Needs no new npm / pip dependency and no CDN
+        - label: Keeps the local-only and secret-on-server defaults

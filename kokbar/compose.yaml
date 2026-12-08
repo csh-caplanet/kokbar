@@ -1,0 +1,15 @@
+# docker compose up -d   → receiver on http://127.0.0.1:8790, records in ./.kokbar
+# Change the app origin(s) your bar runs on with KOKBAR_ORIGINS (comma separated).
+services:
+  kokbar:
+    build: .
+    image: kokbar:1.0.17
+    ports:
+      - "127.0.0.1:8790:8790"        # keep 127.0.0.1 — never expose the receiver to the network
+    environment:
+      KOKBAR_ORIGINS: ${KOKBAR_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
+      KOKBAR_PROJECT: ${KOKBAR_PROJECT:-my-app}
+    volumes:
+      - ${KOKBAR_DATA:-./.kokbar}:/data
+    user: "${KOKBAR_UID:-1000}:${KOKBAR_GID:-1000}"
+    restart: unless-stopped

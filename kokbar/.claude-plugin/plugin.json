@@ -1,0 +1,17 @@
+{
+  "name": "kokbar",
+  "version": "1.0.44",
+  "description": "On-screen ask bar for local dev apps: point, screenshot, type — the request lands in this Claude Code session and your replies show up in the bar.",
+  "author": {
+    "name": "kokbar contributors"
+  },
+  "homepage": "https://github.com/csh-caplanet/kokbar/tree/main/kokbar",
+  "license": "MIT",
+  "keywords": [
+    "feedback",
+    "localhost",
+    "screenshot",
+    "devtools"
+  ],
+  "repository": "https://github.com/csh-caplanet/kokbar"
+}

@@ -1,0 +1,13 @@
+# kokbar
+
+> On-screen ask bar for local dev apps. A person points at the page, attaches screenshots and types a request; a receiver on 127.0.0.1 saves it to .kokbar/asks.md and the AI session answers with `kokbar say` or MCP. Python stdlib and one vanilla JS file. MIT.
+
+## Attach (agents start here)
+- [AGENTS.md](AGENTS.md): detect stack, insert a dev-only block (`kokbar init`), `kokbar serve`, `kokbar doctor --app .`, undo with `kokbar init --undo`
+- [Recipes](docs/recipes/README.md): one page per stack (HTML, React/Vite, Next app/pages, Vue, Nuxt, SvelteKit, Astro, Angular, Remix/RR7, Laravel, Django, Rails, Express/EJS, Flask, WordPress, Spring Thymeleaf, ASP.NET Razor, Go html/template, PHP)
+
+## Use
+- [README.md](README.md): 3 steps, security defaults
+- [docs/mcp.md](docs/mcp.md): MCP tools list_asks, get_ask, get_ask_images, watch, acknowledge, reply, report_failed, dismiss, resolve and prompt inbox at http://127.0.0.1:<port>/mcp; `kokbar mcp-config <client>` prints the config; `kokbar channel` (experimental)
+- [docs/protocol.md](docs/protocol.md): receiver HTTP endpoints and the asks.md line format (labels stay Korean: 화면, 주소, 종류, 요청, 화면 사진)
+- [docs/attach.md](docs/attach.md): script tag attributes, vendoring, CSP

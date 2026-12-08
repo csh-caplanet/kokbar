@@ -1,0 +1,6 @@
+.git
+.kokbar
+build
+extension
+tests
+**/__pycache__

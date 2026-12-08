@@ -1,0 +1,51 @@
+name: ci
+on:
+  push: { branches: [main] }
+  pull_request:
+jobs:
+  kokbar:
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: kokbar } }
+    strategy:
+      matrix: { python: ["3.9", "3.12"] }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "${{ matrix.python }}" }
+      - uses: actions/setup-node@v4
+        with: { node-version: "22" }
+      - run: python -B -m unittest discover -s tests/server
+      - run: python -B -m unittest discover -s tests/recipes
+      - run: python scripts/gen_recipes.py --check
+      - run: python web/build.py --out /tmp/kokbar.js
+      - run: pip install . && kokbar version
+  atelier:
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: atelier } }
+    strategy:
+      matrix: { python: ["3.11", "3.12"] }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "${{ matrix.python }}" }
+      - run: python -B -m unittest discover -s core/tests
+  kokjip:
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: kokjip } }
+    strategy:
+      matrix: { python: ["3.11", "3.12"] }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "${{ matrix.python }}" }
+      - run: python -B -m unittest discover -s tests
+      - run: python -B tests/sim.py --runs 30
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t kokbar:ci kokbar
+      - run: |
+          docker run -d --name k -p 127.0.0.1:8790:8790 -e KOKBAR_ORIGINS=http://localhost:3000 kokbar:ci
+          for i in 1 2 3 4 5; do curl -fs http://127.0.0.1:8790/ping && break; sleep 1; done
+          curl -fs http://127.0.0.1:8790/kokbar.js >/dev/null

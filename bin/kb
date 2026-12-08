@@ -1,0 +1,17 @@
+#!/bin/sh
+# kb — devhub 명령 (콕바 · Atelier 허브). 어느 폴더에서든 부른다 — 설정은 위로 올라가며 .devtools/config.toml 을 찾는다.
+# 심볼릭 링크(예: PATH 의 kb)로 불러도 진짜 위치를 따라가 <forge 폴더>/core 를 찾는다.
+# python3 -P : 지금 폴더를 import 경로 맨 앞에 넣지 않는다 (그 폴더의 http.py 같은 파일이 표준 모듈을 가리지 않게).
+python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null || { echo "kb: $(python3 --version 2>&1 | head -n 1) — Python 3.11 이상 필요" >&2; exit 1; }
+self=$0
+while [ -L "$self" ]; do
+    link=$(readlink "$self")
+    case $link in
+        /*) self=$link ;;
+        *) self=$(dirname -- "$self")/$link ;;
+    esac
+done
+root=$(CDPATH='' cd -- "$(dirname -- "$self")/.." && pwd -P)
+PYTHONPATH="$root/core${PYTHONPATH:+:$PYTHONPATH}"
+export PYTHONPATH
+exec python3 -P -m devhub.cli "$@"

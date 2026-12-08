@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>kokbar</title>
+<style>
+  :root{--bg:#14161b;--surface:#1b1e25;--text:#e6e3dc;--muted:#8b8f9a;--accent:#c8a15a;--line:#2b2f3a;color-scheme:dark}
+  @media (prefers-color-scheme: light){:root{--bg:#f7f5f0;--surface:#fff;--text:#1d1f24;--muted:#646873;--accent:#9a7330;--line:#e3dfd6;color-scheme:light}}
+  *{box-sizing:border-box}
+  body{margin:0;width:320px;padding:14px;background:var(--bg);color:var(--text);font:13px/1.5 system-ui,-apple-system,"Apple SD Gothic Neo",sans-serif}
+  h1{margin:0 0 10px;font-size:15px;display:flex;align-items:center;gap:8px}
+  h1 i{width:10px;height:10px;border-radius:50%;background:var(--muted);display:inline-block}
+  h1 i.ok{background:#6fbf73} h1 i.bad{background:#d9634c}
+  .site{padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--surface);word-break:break-all}
+  label{display:block;margin:10px 0 0;color:var(--muted);font-size:12px}
+  input{width:100%;margin-top:3px;padding:6px 8px;border:1px solid var(--line);border-radius:6px;background:var(--surface);color:var(--text);font:inherit}
+  button{margin-top:10px;width:100%;padding:8px;border:0;border-radius:8px;background:var(--accent);color:#14161b;font:600 13px/1 inherit;cursor:pointer}
+  button.off{background:transparent;color:var(--text);border:1px solid var(--line)}
+  pre{margin:8px 0 0;padding:8px;border:1px solid var(--line);border-radius:6px;background:var(--surface);white-space:pre-wrap;word-break:break-all;font:11px/1.4 ui-monospace,Menlo,monospace}
+  p{margin:8px 0 0;color:var(--muted);font-size:12px}
+  [hidden]{display:none}
+</style>
+</head>
+<body>
+<h1><i id="dot"></i>kokbar</h1>
+<div class="site" id="site">—</div>
+<p id="notlocal" hidden>로컬 개발 주소(localhost · 127.0.0.1 · *.localhost · *.test)에서만 켤 수 있습니다.</p>
+<div id="local" hidden>
+  <button type="button" id="toggle">이 사이트에서 켜기</button>
+  <p id="status"></p>
+  <p>수신기를 아래처럼 켜 두면 이 컴퓨터의 모든 로컬 화면에서 보낼 수 있습니다:</p>
+  <pre id="cmd"></pre>
+</div>
+<label>수신기 주소<input id="askUrl" spellcheck="false"></label>
+<label>프로젝트 이름 (비우면 확인 안 함)<input id="project" spellcheck="false"></label>
+<script src="popup.js"></script>
+</body>
+</html>

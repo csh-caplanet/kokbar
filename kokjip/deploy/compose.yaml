@@ -1,0 +1,67 @@
+# kokjip relay + Caddy (automatic HTTPS). Only Caddy faces the internet; kokjip is reachable from Caddy
+# on a private network and from this host on 127.0.0.1 (for doctor / curl). Details: ../docs/self-host.md
+#
+# Once, in this folder:
+#   1. ../bin/kokjip init --project shop          # writes ./kokjip.toml and prints the public key (pk_…)
+#   2. edit ./kokjip.toml [server]:
+#        host = "0.0.0.0"                     # the container interface — never published to the outside
+#        allow_public_bind = true
+#        port = 8794
+#        public_url = "https://feedback.example.com"
+#        data = "/data"
+#        trust_proxy = true
+#        trusted_proxies = ["172.30.94.2"]    # Caddy's fixed address below
+#      and [[projects]] origins = your site addresses
+#   3. cp kokjip.env.example kokjip.env && chmod 600 kokjip.env   # fill in secrets — never commit it
+#   4. set KOKJIP_DOMAIN in .env or the shell (feedback.example.com), point its DNS here
+#   5. docker compose up -d --build
+# Check: curl -s http://127.0.0.1:8794/health   ·   docker compose exec kokjip python3 -P -m kokjip doctor
+name: kokjip
+
+services:
+  kokjip:
+    build: { context: .., dockerfile: Dockerfile }
+    image: kokjip:local
+    restart: unless-stopped
+    env_file: [kokjip.env]
+    environment:
+      KOKJIP_CONFIG: /config/kokjip.toml
+    volumes:
+      - ./kokjip.toml:/config/kokjip.toml:ro
+      - kokjip-data:/data
+    ports:
+      - "127.0.0.1:8794:8794"       # this host only; the internet goes through Caddy
+    networks:
+      relay: { ipv4_address: 172.30.94.3 }
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on: [kokjip]
+    environment:
+      KOKJIP_DOMAIN: ${KOKJIP_DOMAIN:?set KOKJIP_DOMAIN, e.g. feedback.example.com}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    networks:
+      relay: { ipv4_address: 172.30.94.2 }
+
+networks:
+  relay:
+    ipam:
+      config:
+        - subnet: 172.30.94.0/24
+
+volumes:
+  kokjip-data:
+  caddy-data:
+  caddy-config:

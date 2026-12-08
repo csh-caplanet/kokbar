@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security vulnerability
+    url: https://github.com/csh-caplanet/kokbar/security/advisories/new
+    about: Report privately. Please do not open a public issue.
+  - name: Setup help for AI agents
+    url: https://github.com/csh-caplanet/kokbar/blob/main/AGENTS.md
+    about: Point your AI coding assistant here first — it detects your stack and adds the one line.

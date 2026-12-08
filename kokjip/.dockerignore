@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+data/
+tests/
+deploy/
+*.env
+.env
+kokjip.toml

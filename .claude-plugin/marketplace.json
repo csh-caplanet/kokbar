@@ -1,0 +1,22 @@
+{
+  "name": "kokbar",
+  "description": "kokbar · Atelier · kokjip — point at a web page, attach a picture, and the request lands where you fix it (AI session, board, GitHub, Slack, mail).",
+  "owner": {
+    "name": "kokbar contributors"
+  },
+  "plugins": [
+    {
+      "name": "kokbar",
+      "source": "./kokbar",
+      "description": "On-screen ask bar for local dev apps — skill, /kokbar:serve, and the receiver's MCP tools (list_asks · get_ask · reply · resolve · watch).",
+      "version": "1.0.44",
+      "category": "development",
+      "keywords": [
+        "feedback",
+        "localhost",
+        "screenshot",
+        "mcp"
+      ]
+    }
+  ]
+}

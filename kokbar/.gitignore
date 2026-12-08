@@ -1,0 +1,16 @@
+# asks · notes · screenshots of whoever runs the receiver here
+.kokbar/
+kokbar.toml
+# made by python3 web/build.py — the shipped file is server/kokbar_server/releases/<version>/kokbar.js (tracked)
+build/kokbar.js
+dist/
+extension/kokbar.js
+server/kokbar_server/releases/.*.tmp/
+__pycache__/
+*.pyc
+*.egg-info/
+.DS_Store
+node_modules/
+# internal work notes — not part of the published tool
+PROGRESS.md
+REVIEW-*.md

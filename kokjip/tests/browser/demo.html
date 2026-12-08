@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="ko">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>콕짚 데모 상점</title>
+<style>
+body{margin:0;font:16px/1.5 system-ui,sans-serif;color:#222;background:#fafafa}
+header{position:sticky;top:0;background:#1d3557;color:#fff;padding:12px 16px}
+main{max-width:960px;margin:0 auto;padding:16px}
+.card{background:#fff;border:1px solid #ddd;border-radius:10px;padding:16px;margin:12px 0}
+button.buy{background:#e63946;color:#fff;border:0;border-radius:8px;padding:10px 18px;font-size:16px}
+label{display:block;margin-top:8px}input{padding:6px;width:100%;max-width:320px;box-sizing:border-box}
+.tall{height:1400px;background:linear-gradient(#fff,#e9ecef)}
+</style></head>
+<body>
+<header><strong>데모 상점</strong> <span id="who" data-kj-mask>client@example.com 님</span></header>
+<main>
+  <section class="card" id="product">
+    <h1>여름 셔츠</h1>
+    <p class="price">39,000원</p>
+    <button class="buy" id="buy" onclick="window.bought=(window.bought||0)+1">구매하기</button>
+  </section>
+  <section class="card" id="login">
+    <h2>로그인</h2>
+    <label>이메일 <input id="email" type="email" autocomplete="email" value="client@example.com"></label>
+    <label>비밀번호 <input id="pw" type="password" value="hunter2-secret"></label>
+    <label>쿠폰 <input id="coupon" type="text" value="SUMMER10"></label>
+  </section>
+  <section class="card" data-kj-exclude id="private"><h2>내부 메모</h2><p>보내면 안 되는 곳</p></section>
+  <div class="tall"></div>
+</main>
+<script src="http://127.0.0.1:8794/kokjip.js" data-endpoint="http://127.0.0.1:8794" data-key="pk_test_123456" data-project="shop" data-lang="ko" data-mode="fix" defer></script>
+</body></html>

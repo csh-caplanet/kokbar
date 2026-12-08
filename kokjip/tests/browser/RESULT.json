@@ -1,0 +1,653 @@
+[
+ {
+  "width": 1440,
+  "steps": {
+   "open": true,
+   "pick_click": true,
+   "pins": true,
+   "marks": 2,
+   "exclude": true,
+   "paste": true,
+   "snap": "ok",
+   "overflow": {
+    "doc": false,
+    "docSW": 1440,
+    "docCW": 1440,
+    "panel": false,
+    "panelSW": 378,
+    "panelCW": 378,
+    "panelInside": true,
+    "panelLeft": 1044,
+    "panelRight": 1424
+   },
+   "preview": true,
+   "ticket": true,
+   "stored": true,
+   "layers": true,
+   "url_masked": true,
+   "esc": true,
+   "q_no_images": true,
+   "question": true,
+   "inbox": true,
+   "inbox_overflow": {
+    "doc": false,
+    "detail": false
+   },
+   "prefix_inbox": true
+  },
+  "ok": true,
+  "ticket": "KJ-261111-WVYEW",
+  "url": "http://127.0.0.1:8799/demo.html?token=masked&page=2#frag",
+  "question": {
+   "mode": "question",
+   "pins": [
+    [
+     "#product p",
+     "#product > p.price"
+    ]
+   ],
+   "images": 0
+  },
+  "prefix_requests": {
+   "total": 7,
+   "outside_prefix": []
+  },
+  "errors": []
+ },
+ {
+  "width": 375,
+  "steps": {
+   "open": true,
+   "pick_click": true,
+   "pins": true,
+   "marks": 2,
+   "exclude": true,
+   "paste": true,
+   "snap": "ok",
+   "overflow": {
+    "doc": false,
+    "docSW": 375,
+    "docCW": 375,
+    "panel": false,
+    "panelSW": 357,
+    "panelCW": 357,
+    "panelInside": true,
+    "panelLeft": 8,
+    "panelRight": 367
+   },
+   "preview": true,
+   "ticket": true,
+   "stored": true,
+   "layers": true,
+   "url_masked": true,
+   "esc": true,
+   "q_no_images": true,
+   "question": true,
+   "inbox": true,
+   "inbox_overflow": {
+    "doc": false,
+    "detail": false
+   },
+   "prefix_inbox": true
+  },
+  "ok": true,
+  "ticket": "KJ-261111-5GCA6",
+  "url": "http://127.0.0.1:8799/demo.html?token=masked&page=2#frag",
+  "question": {
+   "mode": "question",
+   "pins": [
+    [
+     "#product p",
+     "#product > p.price"
+    ]
+   ],
+   "images": 0
+  },
+  "prefix_requests": {
+   "total": 7,
+   "outside_prefix": []
+  },
+  "errors": []
+ },
+ {
+  "width": "cdn",
+  "steps": {
+   "warned": true,
+   "blocked": true,
+   "told_user": true
+  },
+  "ok": true,
+  "posts": [],
+  "warnings": [
+   "[kokjip] data-endpoint is missing and kokjip.js was loaded from cdn.jsdelivr.net. Sending is off. Add data-endpoint=\"https://<your relay>\" to the <script> tag."
+  ],
+  "errors": []
+ },
+ {
+  "width": "r5-chromium",
+  "steps": {
+   "sel_unique": true,
+   "sel_no_auto_id": true,
+   "sel_stable_first": true,
+   "fp_refound_all": true,
+   "fp_no_masked": true,
+   "mark_follows_rerender": true,
+   "trail_errors": true,
+   "trail_requests_cut": true,
+   "trail_no_pii": true,
+   "trail_masked_fields": true,
+   "trail_nav": true,
+   "fp_no_masked_inside": true,
+   "page_url_path_cut": true,
+   "pins_redrawn": true,
+   "env_line": true,
+   "snap_ok": true,
+   "snap_font": true,
+   "snap_video": true,
+   "snap_same_img": true,
+   "snap_blocked_grey": true,
+   "snap_bg": true,
+   "blank_check": true,
+   "big_page_limits": true
+  },
+  "ok": true,
+  "detail": {
+   "selectors": {
+    "apple": "#cart li:nth-of-type(1)",
+    "del-apple": "#cart li:nth-of-type(1) > button",
+    "pear": "#cart li:nth-of-type(2)",
+    "del-pear": "#cart li:nth-of-type(2) > button",
+    "auto": "section:nth-of-type(2) > button:nth-of-type(1)",
+    "submit": "[data-testid=\"order-submit\"]",
+    "close": "button[aria-label=\"닫기\"]",
+    "q": "input[name=\"q\"]",
+    "bold": "p > b"
+   },
+   "sel_unique": true,
+   "sel_no_auto_id": true,
+   "sel_testid": true,
+   "sel_name": true,
+   "sel_aria": true,
+   "fp_sample": {
+    "tag": "button",
+    "text": "삭제",
+    "row": "배 삭제",
+    "sec": "장바구니"
+   },
+   "refound": "9/9",
+   "lost": [],
+   "mark_follows": true,
+   "mark_pos": {
+    "mark": [
+     64,
+     339
+    ],
+    "el": [
+     64,
+     339
+    ]
+   },
+   "trail_counts": {
+    "errors": 4,
+    "requests": 3,
+    "crumbs": 6
+   },
+   "trail": {
+    "errors": [
+     {
+      "t": 9,
+      "k": "console",
+      "m": "load error mail <email> tel <phone> jwt <jwt>"
+     },
+     {
+      "t": 27,
+      "k": "error",
+      "m": "Uncaught Error: boom for <email>",
+      "at": "r5.html:49:34"
+     },
+     {
+      "t": 27,
+      "k": "promise",
+      "m": "rejected <phone>"
+     },
+     {
+      "t": 514,
+      "k": "console",
+      "m": "fail token=… password=… key <secret> <secret> <secret> rrn <rrn> {name,addr}"
+     }
+    ],
+    "requests": [
+     {
+      "t": 10,
+      "method": "GET",
+      "url": "/api/orders/:id?…",
+      "status": 404,
+      "ms": 17
+     },
+     {
+      "t": 10,
+      "method": "GET",
+      "url": "/api/users/:id/profile?…",
+      "status": 404,
+      "ms": 19
+     },
+     {
+      "t": 515,
+      "method": "GET",
+      "url": "/reset/:secret/:secret/",
+      "status": 404,
+      "ms": 1
+     }
+    ],
+    "crumbs": [
+     {
+      "t": 513,
+      "k": "click",
+      "el": "button \"주문하기\""
+     },
+     {
+      "t": 514,
+      "k": "change",
+      "el": "input[text]#typed \"메모\""
+     },
+     {
+      "t": 514,
+      "k": "change",
+      "el": "input (가림)"
+     },
+     {
+      "t": 514,
+      "k": "change",
+      "el": "input (가림)"
+     },
+     {
+      "t": 514,
+      "k": "click",
+      "el": "button#maskbtn \"확인 (가림)\""
+     },
+     {
+      "t": 515,
+      "k": "nav",
+      "url": "/r5.html?…"
+     }
+    ]
+   },
+   "trail_has_load_error": true,
+   "trail_has_throw": true,
+   "trail_has_reject": true,
+   "trail_requests": [
+    "GET /api/orders/:id?… 404",
+    "GET /api/users/:id/profile?… 404",
+    "GET /reset/:secret/:secret/ 404"
+   ],
+   "trail_query_cut": true,
+   "trail_no_pii": true,
+   "trail_masked_click": [
+    "button \"주문하기\"",
+    "button#maskbtn \"확인 (가림)\""
+   ],
+   "fp_ship": {
+    "tag": "button",
+    "text": "확인 (가림)",
+    "row": "",
+    "sec": "배송 (가림)"
+   },
+   "fp_no_masked_inside": true,
+   "page_url": "http://127.0.0.1:8799/u/:email/reset/:secret",
+   "trail_masked_fields": [
+    "input[text]#typed \"메모\"",
+    "input (가림)",
+    "input (가림)"
+   ],
+   "trail_nav": true,
+   "shown_found": [
+    true,
+    false
+   ],
+   "shown_marks": [
+    "1",
+    "0"
+   ],
+   "shown_at_el": true,
+   "shown_at_saved": true,
+   "shown_tip": true,
+   "shown_closed": true,
+   "env": {
+    "dark": false,
+    "reducedMotion": false,
+    "lang": "en-US",
+    "tz": "Asia/Seoul",
+    "online": true,
+    "touch": false
+   },
+   "perf": {
+    "lcp": 36,
+    "cls": 0.087,
+    "ttfb": 1,
+    "load": 32,
+    "heapMB": 10
+   },
+   "font_served": true,
+   "snap_ms": 23,
+   "info": {
+    "ms": 23,
+    "nodes": 52,
+    "pruned": 0,
+    "imgs": 2,
+    "blocked": 1,
+    "bg": 1,
+    "video": 1,
+    "canvas": 0,
+    "fonts": 1,
+    "fontKB": 634,
+    "fontsMissed": 0,
+    "svgKB": 638,
+    "blank": false
+   },
+   "px": {
+    "vid": [
+     30,
+     80,
+     255
+    ],
+    "same": [
+     230,
+     30,
+     30
+    ],
+    "xo": [
+     201,
+     204,
+     209
+    ],
+    "bg": [
+     20,
+     179,
+     60
+    ]
+   },
+   "snap_blank": false,
+   "blank_detects_white": true,
+   "big_ok": true,
+   "big_ms": 52,
+   "big_info": {
+    "ms": 51,
+    "nodes": 8053,
+    "pruned": 4000,
+    "imgs": 2,
+    "blocked": 1,
+    "bg": 1,
+    "video": 1,
+    "canvas": 0,
+    "fonts": 1,
+    "fontKB": 634,
+    "fontsMissed": 0,
+    "svgKB": 1267,
+    "blank": false
+   }
+  }
+ },
+ {
+  "width": "r5-firefox",
+  "steps": {
+   "sel_unique": true,
+   "sel_no_auto_id": true,
+   "sel_stable_first": true,
+   "fp_refound_all": true,
+   "fp_no_masked": true,
+   "mark_follows_rerender": true,
+   "trail_errors": true,
+   "trail_requests_cut": true,
+   "trail_no_pii": true,
+   "trail_masked_fields": true,
+   "trail_nav": true,
+   "fp_no_masked_inside": true,
+   "page_url_path_cut": true,
+   "pins_redrawn": true,
+   "env_line": true,
+   "snap_ok": true,
+   "snap_font": true,
+   "snap_video": true,
+   "snap_same_img": true,
+   "snap_blocked_grey": true,
+   "snap_bg": true,
+   "blank_check": true,
+   "big_page_limits": true
+  },
+  "ok": true,
+  "detail": {
+   "selectors": {
+    "apple": "#cart li:nth-of-type(1)",
+    "del-apple": "#cart li:nth-of-type(1) > button",
+    "pear": "#cart li:nth-of-type(2)",
+    "del-pear": "#cart li:nth-of-type(2) > button",
+    "auto": "section:nth-of-type(2) > button:nth-of-type(1)",
+    "submit": "[data-testid=\"order-submit\"]",
+    "close": "button[aria-label=\"닫기\"]",
+    "q": "input[name=\"q\"]",
+    "bold": "p > b"
+   },
+   "sel_unique": true,
+   "sel_no_auto_id": true,
+   "sel_testid": true,
+   "sel_name": true,
+   "sel_aria": true,
+   "fp_sample": {
+    "tag": "button",
+    "text": "삭제",
+    "row": "배 삭제",
+    "sec": "장바구니"
+   },
+   "refound": "9/9",
+   "lost": [],
+   "mark_follows": true,
+   "mark_pos": {
+    "mark": [
+     64,
+     339
+    ],
+    "el": [
+     64,
+     339
+    ]
+   },
+   "trail_counts": {
+    "errors": 4,
+    "requests": 3,
+    "crumbs": 6
+   },
+   "trail": {
+    "errors": [
+     {
+      "t": 84,
+      "k": "console",
+      "m": "load error mail <email> tel <phone> jwt <jwt>"
+     },
+     {
+      "t": 141,
+      "k": "error",
+      "m": "Error: boom for <email>",
+      "at": "r5.html:49:34"
+     },
+     {
+      "t": 148,
+      "k": "promise",
+      "m": "rejected <phone>"
+     },
+     {
+      "t": 1013,
+      "k": "console",
+      "m": "fail token=… password=… key <secret> <secret> <secret> rrn <rrn> {name,addr}"
+     }
+    ],
+    "requests": [
+     {
+      "t": 85,
+      "method": "GET",
+      "url": "/api/orders/:id?…",
+      "status": 404,
+      "ms": 64
+     },
+     {
+      "t": 85,
+      "method": "GET",
+      "url": "/api/users/:id/profile?…",
+      "status": 404,
+      "ms": 64
+     },
+     {
+      "t": 1014,
+      "method": "GET",
+      "url": "/reset/:secret/:secret/",
+      "status": 404,
+      "ms": 2
+     }
+    ],
+    "crumbs": [
+     {
+      "t": 1013,
+      "k": "click",
+      "el": "button \"주문하기\""
+     },
+     {
+      "t": 1013,
+      "k": "change",
+      "el": "input[text]#typed \"메모\""
+     },
+     {
+      "t": 1013,
+      "k": "change",
+      "el": "input (가림)"
+     },
+     {
+      "t": 1013,
+      "k": "change",
+      "el": "input (가림)"
+     },
+     {
+      "t": 1013,
+      "k": "click",
+      "el": "button#maskbtn \"확인 (가림)\""
+     },
+     {
+      "t": 1016,
+      "k": "nav",
+      "url": "/r5.html?…"
+     }
+    ]
+   },
+   "trail_has_load_error": true,
+   "trail_has_throw": true,
+   "trail_has_reject": true,
+   "trail_requests": [
+    "GET /api/orders/:id?… 404",
+    "GET /api/users/:id/profile?… 404",
+    "GET /reset/:secret/:secret/ 404"
+   ],
+   "trail_query_cut": true,
+   "trail_no_pii": true,
+   "trail_masked_click": [
+    "button \"주문하기\"",
+    "button#maskbtn \"확인 (가림)\""
+   ],
+   "fp_ship": {
+    "tag": "button",
+    "text": "확인 (가림)",
+    "row": "",
+    "sec": "배송 (가림)"
+   },
+   "fp_no_masked_inside": true,
+   "page_url": "http://127.0.0.1:8799/u/:email/reset/:secret",
+   "trail_masked_fields": [
+    "input[text]#typed \"메모\"",
+    "input (가림)",
+    "input (가림)"
+   ],
+   "trail_nav": true,
+   "shown_found": [
+    true,
+    false
+   ],
+   "shown_marks": [
+    "1",
+    "0"
+   ],
+   "shown_at_el": true,
+   "shown_at_saved": true,
+   "shown_tip": true,
+   "shown_closed": true,
+   "env": {
+    "dark": true,
+    "reducedMotion": false,
+    "lang": "en-US",
+    "tz": "Asia/Seoul",
+    "online": true,
+    "touch": false
+   },
+   "perf": {
+    "lcp": 146,
+    "ttfb": 5,
+    "load": 151
+   },
+   "font_served": true,
+   "snap_ms": 23,
+   "info": {
+    "ms": 23,
+    "nodes": 52,
+    "pruned": 0,
+    "imgs": 2,
+    "blocked": 1,
+    "bg": 1,
+    "video": 1,
+    "canvas": 0,
+    "fonts": 1,
+    "fontKB": 634,
+    "fontsMissed": 0,
+    "svgKB": 638,
+    "blank": false
+   },
+   "px": {
+    "vid": [
+     30,
+     80,
+     255
+    ],
+    "same": [
+     230,
+     30,
+     30
+    ],
+    "xo": [
+     201,
+     204,
+     209
+    ],
+    "bg": [
+     20,
+     179,
+     60
+    ]
+   },
+   "snap_blank": false,
+   "blank_detects_white": true,
+   "big_ok": true,
+   "big_ms": 39,
+   "big_info": {
+    "ms": 39,
+    "nodes": 8053,
+    "pruned": 4000,
+    "imgs": 2,
+    "blocked": 1,
+    "bg": 1,
+    "video": 1,
+    "canvas": 0,
+    "fonts": 1,
+    "fontKB": 634,
+    "fontsMissed": 0,
+    "svgKB": 1302,
+    "blank": false
+   }
+  },
+  "browser": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:159.0) Gecko/20100101 Firefox/159.0"
+ }
+]

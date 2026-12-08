@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>콕바 1.0 시험 페이지</title>
+<style>
+  :root{--bg:#f4f6fb;--surface:#fff;--text:#1f2937;--muted:#4b5563;--line:#e5e7eb;color-scheme:light}
+  html[data-mode=dark]{--bg:#14161b;--surface:#1b1e25;--text:#e6e3dc;--muted:#a3a7b1;--line:#2b2f3a;color-scheme:dark}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);font:15px/1.6 system-ui,-apple-system,"Apple SD Gothic Neo",sans-serif}
+  header{display:flex;align-items:center;justify-content:space-between;gap:1rem;min-height:64px;padding:0 1.2rem;border-bottom:1px solid var(--line);background:var(--surface)}
+  main{max-width:960px;margin:0 auto;padding:1.5rem 1rem 6rem}
+  section{margin:0 0 1.2rem;padding:1rem 1.2rem;border:1px solid var(--line);border-radius:12px;background:var(--surface)}
+  h1{margin:0;font-size:1.1rem} h2{margin:0 0 .6rem;font-size:1rem}
+  label{display:flex;flex-direction:column;gap:.25rem;margin:0 0 .6rem;max-width:22rem}
+  label span{color:var(--muted);font-size:.85rem}
+  input,select,button{font:inherit;padding:.4rem .6rem;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--text)}
+  table{width:100%;border-collapse:collapse} th,td{padding:.45rem .5rem;border-bottom:1px solid var(--line);text-align:left}
+  .scroll{overflow-x:auto}
+  p{color:var(--muted)}
+</style>
+</head>
+<body>
+<header id="top">
+  <h1>콕바 시험 — 주문 목록</h1>
+  <button type="button" id="mode">다크로</button>
+</header>
+<main>
+  <section id="filters">
+    <h2>찾기</h2>
+    <form class="search" onsubmit="return false">
+      <label><span>주문자</span><input name="who" placeholder="이름"></label>
+      <label><span>상태</span><select name="state"><option value="">전체</option><option value="paid">결제함</option></select></label>
+      <button type="submit">찾기</button>
+    </form>
+  </section>
+  <section id="list">
+    <h2>주문</h2>
+    <div class="scroll">
+      <table>
+        <thead><tr><th>번호</th><th>주문자</th><th>금액</th><th>상태</th></tr></thead>
+        <tbody>
+          <tr><td>1001</td><td>김하나</td><td>12,000원</td><td>결제함</td></tr>
+          <tr><td>1002</td><td>이두리</td><td>8,500원</td><td>대기</td></tr>
+          <tr><td>1003</td><td>박세찬</td><td>31,000원</td><td>취소</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+  <section>
+    <h2>안내</h2>
+    <p>막대의 「📌 콕 짚기」 로 이 화면의 칸을 짚고 「문의」 로 보낸다. 수신기 주소는 <code>?ask=http://127.0.0.1:8790</code> 로 바꾼다.</p>
+  </section>
+</main>
+<script>
+  document.getElementById('mode').onclick = function () {
+    var d = document.documentElement, dark = d.dataset.mode !== 'dark';
+    d.dataset.mode = dark ? 'dark' : 'light'; this.textContent = dark ? '화이트로' : '다크로';
+  };
+  // 콕바 — 수신기 주소 · preset 은 주소의 ?ask= · ?preset= 로 바꾼다 (시험용)
+  var q = new URLSearchParams(location.search), s = document.createElement('script');
+  s.src = '../build/kokbar.js'; s.defer = true;
+  Object.assign(s.dataset, { enabled: 'true', project: q.get('project') || 'kokbar-demo', preset: q.get('preset') || 'generic',
+    askUrl: q.get('ask') || 'http://127.0.0.1:8790', screen: '주문 목록 (시험)' });
+  if (q.get('chat') === 'off') s.dataset.chat = 'off';
+  if (q.get('mount')) s.dataset.mount = q.get('mount');
+  document.head.appendChild(s);
+</script>
+</body>
+</html>

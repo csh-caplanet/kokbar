@@ -1,0 +1,24 @@
+# kokbar · Atelier · kokjip
+
+> Point at a spot on a web page, attach a picture, write a line; the request reaches whoever fixes it. kokbar sends from your local dev app to your AI coding session (Claude Code, Codex, MCP). kokjip lets clients on staging/production send pinned feedback to GitHub issues, Slack, mail, webhooks, Atelier or kokbar. Atelier is a local board for those cards. Python standard library and plain JS; nothing to install; MIT.
+
+## Start here (for agents)
+
+- [AGENTS.md](AGENTS.md): pick the tool, rules shared by all three
+- [kokbar/AGENTS.md](kokbar/AGENTS.md): attach kokbar to any web stack, step by step
+- [kokjip/AGENTS.md](kokjip/AGENTS.md): add kokjip to a site and set up destinations
+- [atelier/AGENTS.md](atelier/AGENTS.md): run the Atelier board and connect sources
+
+## Recipes per stack
+
+- [kokbar/docs/recipes/](kokbar/docs/recipes/README.md): where the line goes and the dev-only guard, for 20+ stacks
+- [kokjip/docs/recipes/](kokjip/docs/recipes/): the same for kokjip
+- [kokjip/docs/destinations/](kokjip/docs/destinations/): GitHub, Slack, mail, webhook, Atelier, kokbar, file
+
+## Reference
+
+- [kokbar/docs/protocol.md](kokbar/docs/protocol.md): receiver HTTP endpoints
+- [kokbar/docs/mcp.md](kokbar/docs/mcp.md): MCP tools
+- [kokjip/docs/security.md](kokjip/docs/security.md): threat model and defaults
+- [atelier/docs/card-format.md](atelier/docs/card-format.md): card source format
+- [atelier/docs/config.md](atelier/docs/config.md): every config key

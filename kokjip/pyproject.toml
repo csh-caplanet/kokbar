@@ -1,0 +1,40 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "kokjip"
+version = "0.1.0"
+description = "kokjip (콕짚) — clients point at the spot on your staging or live site and ask; you get selector, position, viewport and a picture in GitHub, Slack, mail, a webhook or Atelier."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.11"
+authors = [{ name = "kokbar contributors" }]
+keywords = ["feedback", "bug-reporting", "feedback-widget", "github-issues", "slack", "self-hosted"]
+classifiers = [
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Environment :: Web Environment",
+    "Topic :: Internet :: WWW/HTTP :: HTTP Servers",
+]
+dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/csh-caplanet/kokbar/tree/main/kokjip"
+Changelog = "https://github.com/csh-caplanet/kokbar/blob/main/kokjip/CHANGELOG.md"
+Issues = "https://github.com/csh-caplanet/kokbar/issues"
+
+[project.scripts]
+kokjip = "kokjip_relay.kokjip.cli:main"
+
+# kokjip/server.py serves the widget from "../widget/kokjip.js" next to the package, so the wheel keeps
+# kokjip/ and widget/ side by side under one parent package. kokjip uses only relative imports.
+[tool.setuptools]
+package-dir = { "kokjip_relay" = "." }
+packages = ["kokjip_relay", "kokjip_relay.kokjip", "kokjip_relay.widget"]
+
+[tool.setuptools.package-data]
+"kokjip_relay.kokjip" = ["*.html"]
+"kokjip_relay.widget" = ["*.js"]

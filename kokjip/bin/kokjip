@@ -1,0 +1,4 @@
+#!/bin/sh
+# kokjip — runs the relay with the system python3 (3.11+). No install step.
+here=$(cd "$(dirname "$0")/.." && pwd)
+PYTHONPATH="$here${PYTHONPATH:+:$PYTHONPATH}" exec python3 -P -m kokjip "$@"
