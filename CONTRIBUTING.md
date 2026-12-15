@@ -10,7 +10,7 @@ The only exception is the optional browser tests, which use a Playwright you alr
 
 ## Running the tests (nothing to install)
 
-You need `python3` (3.11+ covers all three tools; kokbar alone runs on 3.8+) and, for kokbar's bar, `node` 22+.
+You need `python3` (3.11+ for all three tools) and, for kokbar's bar, `node` 22+.
 
 ```sh
 git clone https://github.com/csh-caplanet/kokbar && cd kokbar

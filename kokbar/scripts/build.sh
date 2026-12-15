@@ -6,7 +6,7 @@ root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd -P)
 version=$(cat "$root/web/VERSION")
 python3 "$root/web/build.py"
 sh "$root/scripts/sync_skill.sh"
-rel="$root/server/kokbar_server/releases/$version"
+rel="$root/releases/$version"
 if [ ! -f "$rel/kokbar.js" ]; then
     echo "release $version not found — run: bin/kokbar release $version" >&2
     exit 1

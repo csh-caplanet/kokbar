@@ -12,7 +12,7 @@ This repository holds three tools. Pick one from the user's words, then follow *
 
 ## Rules for every tool
 
-1. **Do not install packages** into the user's app (no npm/pip/composer add). The tools need only `python3` (kokbar ≥ 3.8, Atelier and kokjip ≥ 3.11) and one `<script>` line.
+1. **Do not install packages** into the user's app (no npm/pip/composer add). The tools need only `python3` (≥ 3.11 for all three) and one `<script>` line.
 2. **kokbar must never reach production.** Always guard with the stack's dev check (the recipe gives it). kokjip is the opposite: it is meant for staging/production.
 3. **Secrets never go into files, commits or the page.** kokjip reads them from environment variables named in `kokjip.toml`.
 4. **Do not start long-running servers** unless the user asked; print the command for them instead.
@@ -32,4 +32,4 @@ This repository holds three tools. Pick one from the user's words, then follow *
 |---|---|
 | kokbar | `kokbar/bin/kokbar doctor --app <app root>` |
 | kokjip | `kokjip/bin/kokjip doctor` then `kokjip/bin/kokjip test-send <destination>` |
-| Atelier | `atelier/bin/atelier doctor` |
+| Atelier | `bin/kb doctor` (run inside the project that has `.devtools/`) |

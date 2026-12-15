@@ -40,7 +40,7 @@ const PY_DIR = path.join(KOKBAR_ROOT, 'server', 'kokbar_server');
 const WIN = process.platform === 'win32';
 
 // 버전은 Python 판 __init__.py 를 따른다 (둘이 어긋나지 않게). 없으면 이 판의 값.
-let VERSION = '1.0.44', PROTOCOL = 1;
+let VERSION = '1.0.46', PROTOCOL = 1;
 try {
     const init = fs.readFileSync(path.join(PY_DIR, '__init__.py'), 'utf8');
     const v = init.match(/^__version__\s*=\s*["']([^"']+)["']/m);
@@ -892,7 +892,7 @@ class Settings {
         version: 'KOKBAR_VERSION', releases: 'KOKBAR_RELEASES', also: 'KOKBAR_ALSO', on_ask: 'KOKBAR_ON_ASK', asks_dir: 'KOKBAR_ASKS_DIR',
         notes: 'KOKBAR_NOTES', hook: 'KOKBAR_HOOK', forge_dir: 'KOKBAR_FORGE_DIR', on_forge: 'KOKBAR_ON_FORGE', sources: 'KOKBAR_SOURCES',
         sources_file: 'KOKBAR_SOURCES_FILE', server_logs: 'KOKBAR_SERVER_LOGS', server_log_lines: 'KOKBAR_SERVER_LOG_LINES',
-        activity: 'KOKBAR_ACTIVITY', link: 'KOKBAR_LINK',
+        activity: 'KOKBAR_ACTIVITY', link: 'KOKBAR_LINK', trace: 'KOKBAR_TRACE', trace_keep: 'KOKBAR_TRACE_KEEP', usage: 'KOKBAR_USAGE', project_dir: 'KOKBAR_PROJECT_DIR',
     };
     static PATHS = new Set(['dir', 'releases', 'asks_dir', 'notes', 'sources_file']);
 
@@ -1835,7 +1835,7 @@ function pythonExe() {
     }
     return null;
 }
-function say(text, { ask = '', kind = '진행', asksDir = '.', notes = '', card = '', state = '', label = '', hook = '', by = '', need = false, images = [] } = {}) {
+function say(text, { ask = '', kind = '진행', asksDir = '.', notes = '', card = '', state = '', label = '', hook = '', by = '', need = false, images = [], traceOn = true } = {}) {
     text = strip(text || '');
     kind = kind || '진행';
     if (!SAY_KINDS.includes(kind)) throw new SayError('--kind 는 진행 · 완료 · 질문 · 안 함');
@@ -1872,6 +1872,10 @@ function say(text, { ask = '', kind = '진행', asksDir = '.', notes = '', card 
     if (isFile(page)) {
         const py = pythonExe();
         if (py) spawnSync(py, [page, '--dir', abspath(asksDir)], { cwd: abspath(asksDir), stdio: 'ignore', timeout: 20000 });
+    }
+    if (traceOn && ask) {   // 진단 기록 (1.0.46) — 수신기 없이도 파일에 직접. 수신기가 부를 땐 traceOn=false (수신기가 자기 줄을 남긴다)
+        if (text) trEmitFile(asksDir, 'note.say', 'say', { id: trIdent(ask), ok: true, why: TR_SAY_WORD[kind] || 'progress' });
+        if (res.marked && (kind === '완료' || kind === '안 함')) trEmitFile(asksDir, 'ask.done', 'say', { id: trIdent(ask), ok: true });
     }
     return res;
 }
@@ -2185,6 +2189,472 @@ function inboxPage(rx) {
     return rep(rep(rep(rep(inboxTemplate(), '__FMT__', fmt), '__TITLE__', htmlEscape(title)), '__BOOT__', boot), '__VERSION__', VERSION);
 }
 
+// ── 진단 기록 (trace.py, 1.0.46) — 같은 칸 · 같은 차례 · 같은 바이트 ──────────
+const TR = { MAX_BODY: 64 * 1024, MAX_EVENTS: 200, DAY_MAX: 5 * 1024 * 1024, PAGE_SIZE: 100, BIDS_N: 2000, KEEP_DEFAULT: 14, ASKS_N: 200, STUCK_MS: 30 * 60 * 1000, LOCK_NAME: '.lock', XLOCK_NAME: '.lock.x', LOCK_WAIT_MS: 5000, LOCK_STALE_MS: 3000, LOCK_HARD_MS: 120000, INLINE_WAIT_MS: 300, QUEUE_MAX: 2000, PENDING_PREFIX: 'dropped.pending-' };
+const TR_PENDING = new Map();   // `${base}\0${day}` → 잠금을 못 잡아 버린 줄 수 — 다음 잠금 때 dropped.json 에 더한다 (N04)
+const TR_BID = /^[A-Za-z0-9_-]{8,64}$/, TR_ID = /^[A-Za-z0-9_-]{1,64}$/, TR_WHY = /^[a-z0-9.-]{1,40}$/, TR_VER = /^[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}$/;
+const TR_HOST = /^[A-Za-z0-9.:\[\]-]{1,80}$/, TR_DAY = /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/, TR_AT = /^([01][0-9]|2[0-3]):[0-5][0-9]$/, TR_FILE = /^([0-9]{4}-[0-9]{2}-[0-9]{2})\.jsonl$/, TR_DIGITS = /[0-9]{5,}/;
+const TR_SRCS = ['rx', 'bar', 'say', 'at', 'ui'];
+const TR_BAR_EVS = ['bar.mount', 'conn.up', 'conn.down', 'send.ok', 'send.fail', 'chat.gap', 'bar.error'];
+const TR_EVENTS = ['serve.start', 'serve.stop', 'ask.recv', 'ask.reject', 'ask.dup', 'forge.recv', 'note.say', 'ask.done', 'ask.stuck', 'link.state', 'rx.error',
+    'bar.mount', 'conn.up', 'conn.down', 'send.ok', 'send.fail', 'chat.gap', 'bar.error', 'link.send', 'link.drop', 'link.inbox', 'card.source', 'proxy.fail',
+    'sync.retry', 'recovered', 'note.link', 'state.set', 'nogo.load', 'nogo.block', 'link.stuck', 'ui.error'];
+const TR_ERR_EVS = ['rx.error', 'bar.error', 'ask.reject', 'ask.stuck', 'conn.down', 'send.fail', 'chat.gap', 'link.drop', 'proxy.fail'];
+const TR_RECV_EVS = ['ask.recv', 'forge.recv'];
+const TR_SAY_WORD = { '진행': 'progress', '완료': 'done', '질문': 'question', '안 함': 'answer' };
+class TrBodyError extends Error { constructor(code, reason) { super(reason); this.code = code; this.reason = reason; } }
+function trFolder(base) { return pjoin(base, 'trace'); }
+function trOffEnv() { return ['off', 'false', 'no', '0', 'none', '-'].includes(strip(process.env.KOKBAR_TRACE || '').toLowerCase()); }
+function trCount(v, lo, hi) { v = actNum(v); return v !== null && lo <= v && v <= hi ? Math.trunc(v) : null; }
+function trIdent(v) { return typeof v === 'string' && TR_ID.test(v) ? v : null; }
+function trBuild(t, src, ev, d) {   // trace.build — 모르는 ev · src 면 null, 칸은 허용 목록뿐
+    if (!TR_SRCS.includes(src) || !TR_EVENTS.includes(ev)) return null;
+    const r = { t, src, ev };
+    let v = trIdent(g0(d, 'id')); if (v) r.id = v;
+    v = trIdent(g0(d, 'cid')); if (v) r.cid = v;
+    if (typeof g0(d, 'ok') === 'boolean') r.ok = d.ok;
+    v = trCount(g0(d, 'st'), 0, 999); if (v !== null) r.st = v;
+    let w = g0(d, 'why');
+    if (typeof w === 'string' && TR_WHY.test(w) && !TR_DIGITS.test(w)) r.why = w;
+    v = trCount(g0(d, 'ms'), 0, 86400000); if (v !== null) r.ms = v;
+    w = g0(d, 'v'); if (typeof w === 'string' && TR_VER.test(w)) r.v = w;
+    w = g0(d, 'o'); if (typeof w === 'string' && TR_HOST.test(w)) r.o = w;
+    v = trCount(g0(d, 'n'), 1, 100000); if (v !== null) r.n = v;
+    v = trCount(g0(d, 'bt'), 0, 1e13); if (v !== null) r.bt = v;
+    return r;
+}
+function trRows(body, project, t, origin) {   // trace.rows_of
+    if (!isPlainObj(body)) throw new TrBodyError(400, 'shape');
+    const p = g0(body, 'project');
+    if (project && typeof p === 'string' && p && p !== project) throw new TrBodyError(409, 'project');
+    const events = g0(body, 'events');
+    if (!Array.isArray(events)) throw new TrBodyError(400, 'shape');
+    if (events.length > TR.MAX_EVENTS) throw new TrBodyError(413, 'too-many');
+    const rows = [];
+    let bad = 0;
+    for (const e of events) {
+        if (!isPlainObj(e) || !TR_BAR_EVS.includes(g0(e, 'ev'))) { bad += 1; continue; }
+        rows.push(trBuild(t, 'bar', e.ev, { ...e, bt: Object.prototype.hasOwnProperty.call(e, 'bt') ? g0(e, 'bt') : g0(e, 't'), o: origin }));   // 막대는 bt, 옛 본문은 t (G3K01)
+    }
+    const good = rows.length;
+    const lost = trCount(g0(body, 'lost'), 1, 1e9);
+    if (lost) rows.push(trBuild(t, 'bar', 'bar.error', { ok: false, why: 'lost', n: lost, o: origin }));
+    return [rows, good, bad];
+}
+function trBidOf(body) { const b = isPlainObj(body) ? g0(body, 'bid') : null; return typeof b === 'string' && TR_BID.test(b) ? b : null; }
+const trDayOf = (ms) => stamp(new Date(Math.floor(ms / 1000) * 1000)).slice(0, 10);
+function trSleep(ms) { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); }
+function trPidAlive(pid) {
+    try { process.kill(pid, 0); return true; } catch (e) { return !!(e && e.code === 'EPERM'); }
+}
+function trOwnerAlive(xp, age, hard = TR.LOCK_HARD_MS) {   // .lock.x 안의 「pid 시각」 — 살아 있는 작성자의 잠금은 낡아 보여도 뺏지 않는다 (N04)
+    if (age > hard) return false;
+    try {
+        const pid = parseInt(fs.readFileSync(xp, 'utf8').split(/\s+/)[0], 10);
+        return Number.isInteger(pid) && pid > 0 && trPidAlive(pid);
+    } catch { return false; }
+}
+function lockId(xp) {   // 잠금 한 벌의 이름 — 「pid 시각」 + inode. 새로 잡은 잠금은 이름이 다르다. 없으면 null
+    try { const w = fs.readFileSync(xp, 'utf8').split(/\s+/).filter(Boolean).slice(0, 2).join('-').replace(/[^0-9-]/g, '').slice(0, 40); return `${w}-${fs.statSync(xp).ino}`; } catch { return null; }
+}
+function makeLock(p) {   // 잠금 · 깨는 표를 「pid 시각」 이 든 채로 한 번에 만든다(임시 파일 → link) — 만들고 쓰기 전에 멈춘 빈 파일이 낡은 것으로 보이지 않게 (R46-2). 이미 있으면 false
+    if (fs.existsSync(p)) return false;
+    const who = `${process.pid} ${Date.now()}\n`;
+    const tmp = `${p}.tmp-${process.pid}-${crypto.randomBytes(4).toString('hex')}`;
+    try {
+        fs.writeFileSync(tmp, who);
+        try { fs.linkSync(tmp, p); } catch (e) {
+            if (e && e.code === 'EEXIST') return false;
+            if (!e || !['EPERM', 'ENOTSUP', 'EOPNOTSUPP', 'ENOSYS', 'EMLINK', 'EINVAL', 'UNKNOWN'].includes(e.code)) throw e;
+            try { fs.writeFileSync(p, who, { flag: 'wx' }); } catch (x) { if (x && x.code === 'EEXIST') return false; throw x; }   // 하드 링크가 없는 디스크
+        }
+        return true;
+    } finally { try { fs.unlinkSync(tmp); } catch { /* 이미 없음 */ } }
+}
+function breakStale(xp, hard, isStale) {   // 낡은 .lock.x 깨기 (R46-1) — 「보고 → 지우기」 사이에 남이 새로 잡은 잠금을 지우지 않게, 깨는 표(.lock.x.break-<이름>-<n>)를 쥔 한 프로세스만 다시 보고 지운다.
+    // 표를 쥔 쪽이 죽었으면 다음 번호 표로 잇는다. 표는 그 잠금이 사라진 뒤에만 치운다. 돌려주는 값 = 잠금을 바로 다시 잡아 볼 만한가. Python 판(break_stale)과 같은 이름 · 같은 차례
+    const id = lockId(xp);
+    if (id === null) return !fs.existsSync(xp);   // 있는데 못 읽으면 깨지 않고 마감까지 기다린다 (R46-4)
+    try {
+        if (!isStale()) return false;
+        for (let n = 1; n <= 50; n++) {
+            const claim = `${xp}.break-${id}-${n}`;
+            if (!makeLock(claim)) {
+                let st; try { st = fs.statSync(claim); } catch { return true; }
+                if (trOwnerAlive(claim, Date.now() - st.mtimeMs, hard)) return false;
+                continue;
+            }
+            const same = lockId(xp) === id;
+            if (same && !isStale()) { fs.unlinkSync(claim); return false; }
+            if (same) fs.unlinkSync(xp);
+            for (let i = 1; i <= n; i++) { try { fs.unlinkSync(`${xp}.break-${id}-${i}`); } catch { /* 이미 없음 */ } }
+            return true;
+        }
+        return false;
+    } catch (e) { return !!(e && e.code === 'ENOENT' && !fs.existsSync(xp)); }   // 보는 사이 주인이 놓았다 → 다시 잡기 (R46-3)
+}
+function trLocked(base, fn, wait = TR.LOCK_WAIT_MS) {   // trace.locked — Node 에는 flock 이 없어 같은 뜻을 O_EXCL 잠금 파일(trace/.lock.x, 안에 「pid 시각」)로 낸다. trace/.lock 도 만들어 둔다(Python 판이 flock 으로 쓰는 파일)
+    const d = trFolder(base);
+    fs.mkdirSync(d, { recursive: true });
+    fs.closeSync(fs.openSync(pjoin(d, TR.LOCK_NAME), 'a'));
+    const xp = pjoin(d, TR.XLOCK_NAME);
+    const end = Date.now() + wait;
+    let spins = 0;   // 쉬지 않고 바로 다시 잡기는 100번까지 — 그다음은 마감을 본다 (R46-4)
+    for (;;) {
+        if (makeLock(xp)) break;
+        let age = 0; try { age = Date.now() - fs.statSync(xp).mtimeMs; } catch { if (spins++ < 100) continue; }
+        if (age > TR.LOCK_STALE_MS && spins++ < 100 && breakStale(xp, TR.LOCK_HARD_MS, () => { const a = Date.now() - fs.statSync(xp).mtimeMs; return a > TR.LOCK_STALE_MS && !trOwnerAlive(xp, a, TR.LOCK_HARD_MS); })) continue;
+        if (Date.now() > end) { const le = new Error('trace lock timeout'); le.lockTimeout = true; throw le; }
+        trSleep(5);
+    }
+    try { return fn(); } finally { try { fs.unlinkSync(xp); } catch { /* 이미 없음 */ } }
+}
+function trCountLost(base, day, n) {   // 부르는 쪽이 잠금(trLocked)을 잡는다
+    const dp = pjoin(trFolder(base), 'dropped.json');
+    let got;
+    try { got = loads(readText(dp), true); if (!(got instanceof Map)) got = new Map(); } catch { got = new Map(); }
+    got.set(day, (actInt(got.get(day)) || 0) + n);
+    fs.writeFileSync(dp + '.tmp', dumps(got));
+    fs.renameSync(dp + '.tmp', dp);
+}
+function trSaveRaw(base, rows, t, wait) {   // trace._save — 잠금 마감을 넘기면 lockTimeout 오류
+    const day = trDayOf(t);
+    const fp = pjoin(trFolder(base), day + '.jsonl');
+    return trLocked(base, () => {
+        trFlushPending(base);
+        let size = 0;
+        try { size = fs.statSync(fp).size; } catch { size = 0; }
+        const out = [];
+        let lost = 0;
+        for (const r of rows) {
+            const line = Buffer.from(dumps(r) + '\n', 'utf8');
+            if (!lost && size + line.length <= TR.DAY_MAX) { out.push(line); size += line.length; } else lost += 1;
+        }
+        if (out.length) {
+            let data = Buffer.concat(out);
+            const fd = fs.openSync(fp, 'a');
+            try { while (data.length) { const w = fs.writeSync(fd, data); data = data.subarray(w); } } finally { fs.closeSync(fd); }
+        }
+        if (lost) trCountLost(base, day, lost);
+        return lost;
+    }, wait);
+}
+function trNoteLost(base, day, n) {   // trace.note_lost — 잠금을 못 잡아 버린 줄 수를 프로세스가 끝나도 남게 별도 파일(임시 → rename)에 센다 (G3K04)
+    TR_LAST_DROP.why = 'lock-timeout';
+    try {
+        fs.mkdirSync(trFolder(base), { recursive: true });
+        const p = pjoin(trFolder(base), `${TR.PENDING_PREFIX}${process.pid}-${process.hrtime.bigint()}-${crypto.randomBytes(3).toString('hex')}.json`);
+        fs.writeFileSync(p + '.tmp', dumps(new Map([[day, n]])));
+        fs.renameSync(p + '.tmp', p);
+    } catch {
+        const k = base + '\0' + day;
+        TR_PENDING.set(k, (TR_PENDING.get(k) || 0) + n);
+    }
+}
+const TR_LAST_DROP = { why: '' };
+function trPendingFiles(base) {
+    try { return fs.readdirSync(trFolder(base)).filter((n) => n.startsWith(TR.PENDING_PREFIX) && n.endsWith('.json')).sort(); } catch { return []; }
+}
+function trFlushPending(base) {   // 잠금 안에서 — 못 센 줄 수(별도 파일 · 메모리)를 dropped.json 에 더한다
+    const mine = [...TR_PENDING.keys()].filter((k) => k.startsWith(base + '\0'));
+    for (const k of mine) { const n = TR_PENDING.get(k); TR_PENDING.delete(k); trCountLost(base, k.slice(base.length + 1), n); }
+    for (const name of trPendingFiles(base)) {
+        const p = pjoin(trFolder(base), name);
+        try {
+            const got = loads(readText(p), true);
+            if (got instanceof Map) for (const [day, n] of got) if (typeof day === 'string' && TR_DAY.test(day) && actInt(n) && n > 0) trCountLost(base, day, n);
+            fs.unlinkSync(p);
+        } catch (e) {
+            if (e && e.code === 'ENOENT') continue;
+            if (e instanceof JsonError) { try { fs.unlinkSync(p); } catch { /* 이미 없음 */ } continue; }
+            throw e;
+        }
+    }
+}
+function trSave(base, rows, t, wait = TR.LOCK_WAIT_MS) {   // trace.save — 5MB 를 넘기지 않게 들어가는 앞부분만 → 못 쓴 줄 수. 잠금 마감을 넘기면 버리고 센다
+    if (!rows.length) return 0;
+    try { return trSaveRaw(base, rows, t, wait); } catch (e) {
+        if (!(e && e.lockTimeout)) throw e;
+        trNoteLost(base, trDayOf(t), rows.length);
+        return rows.length;
+    }
+}
+function trLostCounts(base) {   // trace.lost_counts — {날짜: 수} (dropped.json + 아직 합치지 않은 별도 파일)
+    const out = new Map();
+    for (const name of ['dropped.json', ...trPendingFiles(base)]) {
+        let got;
+        try { got = loads(readText(pjoin(trFolder(base), name)), true); } catch { continue; }
+        if (got instanceof Map) for (const [day, n] of got) if (typeof day === 'string' && actInt(n) && n > 0) out.set(day, (out.get(day) || 0) + n);
+    }
+    return out;
+}
+function trPurge(base, now, keep) {   // trace.purge — YYYY-MM-DD.jsonl 만
+    let names;
+    try { names = fs.readdirSync(trFolder(base)); } catch { return 0; }
+    const cut = stamp(new Date(now.getFullYear(), now.getMonth(), now.getDate() - keep)).slice(0, 10);
+    let n = 0;
+    for (const name of names) {
+        const m = TR_FILE.exec(name);
+        if (m && cmpStr(m[1], cut) < 0) { try { fs.unlinkSync(pjoin(trFolder(base), name)); n += 1; } catch { /* 건너뜀 */ } }
+    }
+    return n;
+}
+class Tracer {   // trace.Tracer
+    constructor(base, on = true, keep = TR.KEEP_DEFAULT) { this.base = base; this.on = !!on; this.keep = keep; this.bids = new ActRecent(TR.BIDS_N); this.day = ''; this.warned = false; this.rejects = new Map(); this.q = []; this.timer = null; this.since = 0; }
+    rejectOrigin(origin, host, now = null) {   // 허용 안 된 origin — 같은 origin 은 1분에 한 줄, 그 사이는 n 으로 묶는다
+        if (!this.on) return;
+        now = now === null ? Date.now() / 1000 : now;
+        const ent = this.rejects.get(origin);
+        if (ent && now - ent[0] < 60) { ent[1] += 1; return; }
+        if (this.rejects.size >= 200) this.rejects.clear();
+        const n = (ent ? ent[1] : 0) + 1;
+        this.rejects.set(origin, [now, 0, host]);
+        this.emit('ask.reject', { ok: false, st: 403, why: 'origin', o: host, n: n > 1 ? n : null });
+    }
+    flushRejects() {   // 끝날 때 — 묶어 두고 못 쓴 수를 한 줄씩
+        const left = [...this.rejects.values()].filter((v) => v[1]).map((v) => [v[2], v[1]]);
+        this.rejects.clear();
+        for (const [host, n] of left) this.emit('ask.reject', { ok: false, st: 403, why: 'origin', o: host, n });
+    }
+    roll(now) { const day = stamp(now).slice(0, 10); if (day !== this.day) { this.day = day; trPurge(this.base, now, this.keep); } }
+    accept(rows, bid, now) {   // 같은 bid 는 한 번만 — 이미 받았으면 null
+        if (bid && this.bids.has(bid)) return null;
+        this.roll(now);
+        // 이벤트 루프를 세우지 않는다 (G4K02) — 잠금을 한 번만 시도하고, 막혀 있으면 뒤(20ms 타이머)에서 마감까지 쓴다.
+        // 돌려주는 수 = 지금 쓰지 못한 줄(뒤로 미룬 것 + 큐가 넘쳐 버리고 센 것). Python 판의 「마감까지 기다린 뒤 센 수」 와 같은 칸
+        const t = now.getTime();
+        let lost;
+        const busy = this.q.length || this.timer;   // 뒤에서 쓰는 줄이 있으면 차례를 지켜 같이 뒤로
+        try {
+            if (busy) throw Object.assign(new Error('queued'), { lockTimeout: true });
+            lost = trSaveRaw(this.base, rows, t, 0);
+        } catch (e) {
+            if (!(e && e.lockTimeout)) throw e;
+            for (const r of rows) this.defer(r, t);
+            lost = rows.length;
+        }
+        if (bid) this.bids.add(bid);
+        return lost;
+    }
+    emit(ev, f = {}, src = 'rx') {   // 문의를 받는 길에서도 부른다 — 잠금이 막혀 있으면 기다리지 않고(이벤트 루프를 세우지 않는다, G4K02) 뒤에서 쓴다(마감 LOCK_WAIT_MS, 그래도 못 쓰면 버리고 센다) (G3K02)
+        if (!this.on) return;
+        const now = new Date();
+        const t = now.getTime();
+        const r = trBuild(t, src, ev, f);
+        if (r === null) return;
+        try {
+            this.roll(now);
+            if (!this.q.length && !this.timer) {
+                try { trSaveRaw(this.base, [r], t, 0); return; } catch (e) { if (!(e && e.lockTimeout)) throw e; }
+            }
+            this.defer(r, t);
+        } catch (e) {
+            if (!this.warned) { this.warned = true; err(`진단 기록을 쓰지 못했다: ${e && e.code ? 'OSError' : 'Error'}\n`); }
+        }
+    }
+    defer(r, t) {
+        if (this.q.length >= TR.QUEUE_MAX) { trNoteLost(this.base, trDayOf(t), 1); return; }
+        this.q.push([r, t]);
+        if (!this.timer) { this.since = Date.now(); this.timer = setTimeout(() => this.tick(), 20); }
+    }
+    tick() {   // 막힌 잠금을 기다리지 않고(이벤트 루프를 세우지 않게) 20ms 마다 한 번씩만 시도 — 마감이 지나면 모아서 버리고 센다
+        this.timer = null;
+        const give = Date.now() - this.since > TR.LOCK_WAIT_MS;
+        try { this.flushQueue(give ? 0 : 0, give); } catch (e) {
+            if (!this.warned) { this.warned = true; err(`진단 기록을 쓰지 못했다: ${e && e.code ? 'OSError' : 'Error'}\n`); }
+            this.q = [];
+        }
+        if (this.q.length) this.timer = setTimeout(() => this.tick(), 20);
+    }
+    flushQueue(wait, give) {   // 줄들을 날짜별로 모아 한 번 잠금으로 — 잠금을 못 잡으면 give 일 때만 버리고 센다
+        const batch = this.q;
+        const days = new Map();
+        for (const [r, t] of batch) { const d = trDayOf(t); if (!days.has(d)) days.set(d, []); days.get(d).push([r, t]); }
+        this.q = [];
+        for (const items of days.values()) {
+            try { trSaveRaw(this.base, items.map((x) => x[0]), items[0][1], wait); } catch (e) {
+                if (!(e && e.lockTimeout)) throw e;
+                if (give) trNoteLost(this.base, trDayOf(items[0][1]), items.length);
+                else { this.q.push(...items); }
+            }
+        }
+        if (!this.q.length) this.since = Date.now();
+    }
+    finish() {   // 끝날 때 — 뒤에서 쓰던 줄은 마감까지 기다려 쓴다
+        if (this.timer) { clearTimeout(this.timer); this.timer = null; }
+        if (!this.q.length) return;
+        try { this.flushQueue(TR.LOCK_WAIT_MS, true); } catch { /* 끝나는 길 */ }
+        this.q = [];
+    }
+}
+function trEmitFile(base, ev, src, f) {   // trace.emit_file — 수신기 없이(say · 훅)
+    if (trOffEnv()) return;
+    const now = new Date();
+    const r = trBuild(now.getTime(), src, ev, f);
+    if (r === null) return;
+    try { trSave(base, [r], now.getTime()); } catch { /* 말하기는 그대로 */ }
+}
+function trDays(base) {
+    let names;
+    try { names = fs.readdirSync(trFolder(base)); } catch { return []; }
+    return names.map((n) => TR_FILE.exec(n)).filter(Boolean).map((m) => m[1]).sort().reverse().slice(0, 60);
+}
+function trReadRows(base, day) {   // → [줄 목록, 이유] — '' 읽음 · 'no-trace' 그날 파일 없음 · 'unreadable' 못 읽음 (Atelier 와 같은 낱말)
+    let data;
+    try { data = fs.readFileSync(pjoin(trFolder(base), day + '.jsonl')); } catch (e) { return [[], e && e.code === 'ENOENT' ? 'no-trace' : 'unreadable']; }
+    const out = [];
+    let i = 0;
+    while (i <= data.length) {
+        let j = data.indexOf(0x0a, i);
+        if (j < 0) j = data.length;
+        const line = data.subarray(i, j);
+        i = j + 1;
+        if (!line.toString('latin1').trim()) continue;
+        let d;
+        try { d = JSON.parse(UTF8.decode(line)); } catch { continue; }
+        if (!isPlainObj(d)) continue;
+        const t = trCount(d.t, 0, 1e13);
+        if (t === null) continue;
+        const r = trBuild(t, d.src, d.ev, d);
+        if (r !== null) out.push(r);
+    }
+    return [out, ''];
+}
+const trEff = (r) => (r.bt !== undefined ? r.bt : r.t);
+const TR_HM = new Map();   // 분 단위로 한 번만 바꾸고 기억한다 — 하루 한도(65k줄)에서 줄마다 바꾸지 않게 (G3K06)
+const trHm = (ms) => {
+    const k = Math.floor(ms / 60000);
+    let v = TR_HM.get(k);
+    if (v === undefined) { if (TR_HM.size > 5000) TR_HM.clear(); const d = new Date(k * 60000); v = [d.getHours(), d.getMinutes()]; TR_HM.set(k, v); }
+    return v;
+};
+function trHms(ms) { return stamp(new Date(Math.floor(ms / 1000) * 1000)).slice(11); }
+function trSorted(list, key, reverse = false) { return list.map((v, i) => [v, i]).sort((a, b) => (reverse ? key(b[0]) - key(a[0]) : key(a[0]) - key(b[0])) || a[1] - b[1]).map((x) => x[0]); }
+function trStep(r) { const s = { t: trEff(r), src: r.src, ev: r.ev }; for (const k of ['ok', 'st', 'why', 'ms']) if (r[k] !== undefined) s[k] = r[k]; return s; }
+function trState(steps, now) {
+    const evs = steps.map((s) => s.ev);
+    if (evs.includes('ask.done')) return 'done';
+    if (evs.includes('note.say')) return 'answered';
+    const got = steps.some((s) => TR_RECV_EVS.includes(s.ev) && s.ok !== false);
+    if (!got && steps.some((s) => s.ok === false)) return 'failed';
+    if (got && now - steps[0].t > TR.STUCK_MS) return 'stuck';
+    return 'waiting';
+}
+function trLane(r) {
+    const ev = r.ev, why = r.why || '';
+    if (['conn.up', 'conn.down', 'link.state', 'send.fail'].includes(ev)) return ['conn', ev === 'conn.down' || ev === 'send.fail' || (ev === 'link.state' && !['up', 'off'].includes(why))];
+    if (ev === 'serve.start' || ev === 'bar.mount') return ['ver', why.startsWith('server-')];
+    if (ev === 'ask.reject') return ['rej', true];
+    return [null, false];
+}
+function trData(base, project = '', on = true, day = '', id = '', errors = false, at = '', page = 1, n = null, now = null) {
+    now = now !== null ? now : Date.now();
+    const have = trDays(base);
+    const today = trDayOf(now);
+    if (!TR_DAY.test(day || '')) day = have.includes(today) || !have.length ? today : have[0];
+    const [rows, readWhy] = trReadRows(base, day);
+    id = TR_ID.test(id || '') ? id : '';
+    at = TR_AT.test(at || '') ? at : '';
+    const cid2id = new Map();
+    for (const r of rows) if (r.id !== undefined && r.cid !== undefined && !cid2id.has(r.cid)) cid2id.set(r.cid, r.id);
+    const key = (r) => (r.id !== undefined ? r.id : r.cid !== undefined ? (cid2id.has(r.cid) ? cid2id.get(r.cid) : 'c:' + r.cid) : null);
+    const groups = new Map();
+    for (const r of rows) {
+        const k = key(r);
+        if (k === null) continue;
+        let g = groups.get(k);
+        if (!g) { g = { id: k.startsWith('c:') ? '' : k, cid: '', rows: [] }; groups.set(k, g); }
+        if (r.cid !== undefined && !g.cid) g.cid = r.cid;
+        g.rows.push(r);
+    }
+    const summary = { asks: 0, done: 0, stuck: 0, rejects: 0, conn_down: 0, send_fail: 0, mismatch: 0, errors: 0, origin: 0 };
+    const strip_ = Array.from({ length: 144 }, (_, i) => ({ at: `${pad2(Math.floor(i / 6))}:${pad2((i % 6) * 10)}`, conn: 0, conn_bad: 0, ver: 0, ver_bad: 0, rej: 0, ask: 0 }));
+    for (const r of rows) {
+        const ev = r.ev, amount = r.n !== undefined ? r.n : 1;
+        if (ev === 'ask.reject') { summary.rejects += 1; if (r.why === 'origin') summary.origin += amount; }
+        else if (ev === 'conn.down') summary.conn_down += amount;
+        else if (ev === 'send.fail') summary.send_fail += amount;
+        else if (ev === 'rx.error' || ev === 'bar.error') summary.errors += 1;
+        const why = r.why || '';
+        if ((ev === 'link.state' && why.startsWith('mismatch')) || (ev === 'bar.mount' && why.startsWith('server-'))) summary.mismatch += 1;
+        const [h, m] = trHm(trEff(r));
+        const b = strip_[h * 6 + Math.floor(m / 10)];
+        const [lane, bad] = trLane(r);
+        if (lane) { b[lane] += 1; if (bad && lane !== 'rej') b[lane + '_bad'] += 1; } else if (TR_RECV_EVS.includes(ev)) b.ask += 1;
+    }
+    const stuckRows = [];
+    for (const [k, g] of groups) {
+        const steps = trSorted(g.rows, trEff).map(trStep);
+        const st = trState(steps, now);
+        summary.asks += 1;
+        if (st === 'done') summary.done += 1;
+        const last = steps[steps.length - 1].t;
+        if (st === 'stuck') {
+            summary.stuck += 1;
+            steps.push({ t: now, src: 'rx', ev: 'ask.stuck', ok: false, why: 'no-note' });
+            const row = { t: now, src: 'rx', ev: 'ask.stuck' };
+            if (g.id) row.id = g.id;
+            if (g.cid) row.cid = g.cid;
+            row.ok = false;
+            row.why = 'no-note';
+            stuckRows.push([k, row]);
+        }
+        g.entry = { id: g.id, cid: g.cid, steps, first: steps[0].t, last, state: st };
+    }
+    let want = null;
+    if (id) { want = new Set(); for (const [k, g] of groups) if ([k, g.id, g.cid].includes(id)) want.add(k); }
+    let asks = [];
+    for (const [k, g] of groups) {
+        const e = g.entry;
+        if (want !== null && !want.has(k)) continue;
+        if (errors && e.state !== 'failed' && e.state !== 'stuck') continue;
+        asks.push(e);
+    }
+    asks = trSorted(asks, (e) => e.last, true).slice(0, TR.ASKS_N);
+    let items = [];
+    for (const r of rows) { if (want !== null && !want.has(key(r))) continue; items.push(r); }
+    for (const [k, row] of stuckRows) if (want === null || want.has(k)) items.push(row);
+    if (errors) items = items.filter((r) => r.ok === false || TR_ERR_EVS.includes(r.ev));
+    if (at) {
+        const mid = Number(at.slice(0, 2)) * 60 + Number(at.slice(3));
+        items = items.filter((r) => { const [h, m] = trHm(trEff(r)); return Math.abs(h * 60 + m - mid) <= 10; });
+    }
+    if (n !== null && n >= 1) items.length = Math.min(items.length, n);
+    const total = items.length;
+    const pageCount = Math.max(1, Math.ceil(total / TR.PAGE_SIZE));
+    page = Math.min(Math.max(1, page), pageCount);
+    items.reverse();
+    return { ok: readWhy !== 'unreadable', read: readWhy === 'unreadable' ? 'unreadable' : '', project, server: VERSION, trace: !!on, day, days: have, summary, strip: strip_, asks, total, page, page_count: pageCount, size: TR.PAGE_SIZE, items: items.slice((page - 1) * TR.PAGE_SIZE, page * TR.PAGE_SIZE) };
+}
+function trPage() { return readText(path.join(PY_DIR, 'trace.html')); }
+function trTotalBad(d) { const s = d.summary; return s.stuck + s.rejects + s.conn_down + s.send_fail + s.mismatch + s.errors + d.asks.filter((a) => a.state === 'failed').length; }
+function trRenderText(d) {
+    const s = d.summary;
+    const failed = d.asks.filter((a) => a.state === 'failed').length;
+    const out_ = [`콕바 진단 기록 — ${d.day}` + (d.trace ? '' : ' (꺼짐)')];
+    if (d.read === 'unreadable') out_.push(`읽기 실패 — ${d.day} 기록 파일을 못 읽었다 (아래 숫자는 믿지 않는다 · 권한 · 디스크를 본다)`);
+    out_.push(`어긋남 ${trTotalBad(d)}건: 멈춘 문의 ${s.stuck} · 못 받은 문의 ${failed} · 거절 ${s.rejects} · 연결 끊김 ${s.conn_down} · 보내기 실패 ${s.send_fail} · 판 어긋남 ${s.mismatch} · 오류 ${s.errors}`);
+    out_.push(`문의 ${s.asks} · 완료 ${s.done}`);
+    const bad = d.asks.filter((a) => a.state === 'failed' || a.state === 'stuck');
+    if (bad.length) {
+        out_.push(`문제 문의 (${bad.length}):`);
+        for (const a of bad) out_.push(`  ${a.id || a.cid} ${a.state} ${trHms(a.first)} ` + a.steps.map((x) => x.ev + (x.why ? '(' + x.why + ')' : '')).join(' > '));
+    }
+    const errs = d.items.filter((r) => r.ok === false || TR_ERR_EVS.includes(r.ev)).slice(0, 20);
+    if (errs.length) {
+        out_.push('최근 어긋난 낱건:');
+        for (const r of errs) out_.push(`  ${trHms(trEff(r))} ${r.src} ${r.ev}` + ['id', 'cid', 'st', 'why', 'n'].filter((k) => r[k] !== undefined).map((k) => ` ${k}=${r[k]}`).join(''));
+    }
+    if (s.origin) out_.push(`허용 안 된 화면에서 온 요청 ${s.origin}건 — kokbar.toml allow-origin 에 넣으세요`);
+    if (!s.asks && !d.items.length) out_.push('기록 없음');
+    return out_.join('\n') + '\n';
+}
+function trFolderSize(base) {
+    let n = 0;
+    try { for (const name of fs.readdirSync(trFolder(base))) { try { n += fs.statSync(pjoin(trFolder(base), name)).size; } catch { /* 건너뜀 */ } } } catch { /* 없음 */ }
+    return n;
+}
+
 // ── 수신기 (receiver.py) ─────────────────────────────────────────
 const MAX_BODY = 20 * 1024 * 1024;
 const LOCAL_ORIGIN = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\]|[a-z0-9-]+(\.[a-z0-9-]+)*\.(localhost|test))(:\p{Nd}{1,5})?\n?$/u;
@@ -2202,8 +2672,8 @@ function decodeImages(images) {
         const [head, , data] = partition(u, ',');
         // base64.b64decode(validate=True)
         if (!/^[A-Za-z0-9+/]*={0,2}$/.test(data)) throw new AskError(400, 'image-data');
-        const body = data.replace(/=+$/, ''), pads = data.length - body.length, r = body.length % 4;
-        if (r === 1 || (r === 2 && pads < 2) || (r === 3 && pads < 1)) throw new AskError(400, 'image-data');
+        if (data.length % 4) throw new AskError(400, 'image-data');   // 패딩이 모자라거나 넘치면 거절 — Python 판과 같다 (r49 K5)
+        const body = data.replace(/=+$/, '');
         return [head.includes('image/png') ? 'png' : 'jpg', Buffer.from(body, 'base64')];
     });
 }
@@ -2221,7 +2691,7 @@ function alsoSpec(spec) {
 }
 
 // 연동 (link 1, 2026-12-04) — receiver.py CAPS · LINK · LINK_EVERY · atelier_probe 와 같다
-const CAPS = ['ask', 'history', 'notes', 'events', 'activity', 'inbox', 'cards'];
+const CAPS = ['ask', 'history', 'notes', 'events', 'activity', 'inbox', 'cards', 'trace'];
 const LINK = 1, LINK_EVERY = 2000;
 function httpPing(port, timeout = 1000) {
     return new Promise((resolve) => {
@@ -2256,9 +2726,13 @@ async function atelierProbe(root, project) {
 }
 
 class Receiver {
-    constructor({ port, origins, folder, project = '', keep = false, also = [], version = '', releasesDir = null, onAsk = '', forgeDir = '', onForge = '', sources = [], sourcesFile = null, serverLogs = [], serverLogLines = null, logRoot = null, activity = true, link = false, linkRoot = null }) {
+    constructor({ port, origins, folder, project = '', keep = false, also = [], version = '', releasesDir = null, onAsk = '', forgeDir = '', onForge = '', sources = [], sourcesFile = null, serverLogs = [], serverLogLines = null, logRoot = null, activity = true, link = false, linkRoot = null, trace = true, traceKeep = TR.KEEP_DEFAULT, usage = true, usageRoot = null }) {
         this.port = port;
         this.activity = !!activity;   // 활동 기록 (1.0.43) — receiver.py 와 같다
+        this.trace = !!trace;   // 진단 기록 (1.0.46) — 끄면 /ping caps 에서 빠지고 POST 는 404 · 수신기도 안 쓴다
+        this.tracer = new Tracer(folder, this.trace, traceKeep);
+        this.usage = !!usage && !usOffEnv();   // 토큰 · 계정 기록 (1.0.46) — receiver.py 와 같다
+        this.usageRoot = usageRoot || slProjectRoot(folder);
         this.activityBids = new ActRecent();   // 최근 받은 묶음 id (r48 R3) — 메모리만
         // 서버 로그 꼬리 (1.0.41) — receiver.py 와 같다
         this.serverLogs = serverLogs.map(pyStr).filter((x) => strip(x));
@@ -2284,7 +2758,7 @@ class Receiver {
         // 연동 (link 1) — receiver.py 와 같다
         this.link = !!link;
         this.linkRoot = linkRoot || this.logRoot;
-        this.caps = CAPS.filter((c) => c !== 'activity' || this.activity);
+        this.caps = CAPS.filter((c) => (c !== 'activity' || this.activity) && (c !== 'trace' || this.trace));
         this.nonce = hex(16);
         this.started = stamp(new Date(), 'iso');
         this.atelier = '';
@@ -2303,6 +2777,7 @@ class Receiver {
     setAtelier(origin) {
         if (origin === this.atelier) return;
         this.atelier = origin;
+        this.tracer.emit('link.state', { ok: true, why: origin ? 'up' : 'off' });
         this.linkOrigins = origin ? [origin, origin.replace('://127.0.0.1:', '://localhost:')] : [];
         this.linkHosts = this.linkOrigins.map((o) => o.split('://')[1]);
         this.setPing();
@@ -2406,7 +2881,7 @@ const RESPONSES = {
     200: ['OK', 'Request fulfilled, document follows'], 204: ['No Content', 'Request fulfilled, nothing follows'],
     304: ['Not Modified', 'Document has not changed since given time'], 400: ['Bad Request', 'Bad request syntax or unsupported method'],
     403: ['Forbidden', 'Request forbidden -- authorization will not help'], 404: ['Not Found', 'Nothing matches the given URI'],
-    413: ['Request Entity Too Large', 'Entity is too large'], 414: ['Request-URI Too Long', 'URI is too long'],
+    409: ['Conflict', 'Request conflict'], 413: ['Request Entity Too Large', 'Entity is too large'], 414: ['Request-URI Too Long', 'URI is too long'],
     431: ['Request Header Fields Too Large', 'The server is unwilling to process the request because its header fields are too large'],
     500: ['Internal Server Error', 'Server got itself in trouble'], 501: ['Not Implemented', 'Server does not support this operation'],
     503: ['Service Unavailable', 'The server cannot process the request due to a high load'], 505: ['HTTP Version Not Supported', 'Cannot fulfill request'],
@@ -2416,8 +2891,10 @@ const SERVER_HEADER = `kokbar/${VERSION} Node/${process.versions.node}`;
 
 // 한 연결 = 한 요청 (Python BaseHTTPRequestHandler · HTTP/1.0 과 같다). 머리 · 본문을 직접 읽어 음수 Content-Length 같은 것도 처리기에 넘긴다
 class Conn {
-    constructor(sock, onRequest) {
+    constructor(sock, onRequest, rx = null) {
         this.sock = sock;
+        this.rx = rx;
+        this.tr = false;   // 이 요청의 거절 · 오류를 이미 진단 기록에 남겼나
         this.buf = Buffer.alloc(0);
         this.eof = false;
         this.waiter = null;
@@ -2534,7 +3011,9 @@ class Conn {
         return h ? h[1] : dflt;
     }
 
+    trEmit(ev, f) { this.tr = true; if (this.rx) this.rx.tracer.emit(ev, f); }
     sendResponse(code, message) {
+        if (code >= 400 && !this.tr && this.rx) this.trEmit(code < 500 ? 'ask.reject' : 'rx.error', { ok: false, st: code, why: `http-${code}` });   // 4xx · 5xx 응답은 모두 (1.0.46)
         if (this.version !== 'HTTP/0.9') {
             const msg = message === undefined ? (RESPONSES[code] || [''])[0] : message;
             this.out.push(Buffer.from(`HTTP/1.0 ${code} ${msg}\r\n`, 'latin1'));
@@ -2793,6 +3272,32 @@ function makeHandler(rx, server) {
             reply(c, 200, dumps(actData(rx, q1('day'), cpSlice(q1('path'), 300), /^[0-9]{1,7}$/.test(pg) ? Number(pg) : 1, /^[0-9]{1,9}$/.test(an) ? Number(an) : null)), 'application/json; charset=utf-8', [['Cache-Control', 'no-store']]);
             return;
         }
+        if (p === '/trace' || p === '/trace/') {   // 진단 기록 화면 (1.0.46) — 활동 기록과 같은 규칙
+            if (!localPage(c, true)) return;
+            reply(c, 200, trPage(), 'text/html; charset=utf-8', [['Cache-Control', 'no-store'], ['X-Frame-Options', 'DENY'],
+                ['Content-Security-Policy', "default-src 'self'; img-src 'self' data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'"]]);
+            return;
+        }
+        if (p === '/trace/data') {
+            if (!localPage(c)) return;
+            const pg = q1('page'), an = q1('n');
+            reply(c, 200, dumps(trData(rx.dir, rx.project, rx.trace, q1('day'), cpSlice(q1('id'), 80), q1('errors') === '1', cpSlice(q1('at'), 5),
+                /^[0-9]{1,7}$/.test(pg) ? Number(pg) : 1, /^[0-9]{1,9}$/.test(an) ? Number(an) : null)), 'application/json; charset=utf-8', [['Cache-Control', 'no-store']]);
+            return;
+        }
+        if (p === '/usage' || p === '/usage/') {   // 토큰 · 계정 기록 화면 (1.0.46) — 진단 기록과 같은 규칙
+            if (!localPage(c, true)) return;
+            reply(c, 200, usPage(), 'text/html; charset=utf-8', [['Cache-Control', 'no-store'], ['X-Frame-Options', 'DENY'],
+                ['Content-Security-Policy', "default-src 'self'; img-src 'self' data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'"]]);
+            return;
+        }
+        if (p === '/usage/data') {
+            if (!localPage(c)) return;
+            if (rx.usage) usKick(rx.dir, rx.usageRoot);
+            const dn = q1('days');
+            reply(c, 200, JSON.stringify(usData(rx.dir, rx.project, rx.usage, cpSlice(q1('day'), 10), /^[0-9]{1,3}$/.test(dn) ? Number(dn) : 0, VERSION)), 'application/json; charset=utf-8', [['Cache-Control', 'no-store']]);
+            return;
+        }
         c.sendError(404);
     }
 
@@ -2859,6 +3364,7 @@ function makeHandler(rx, server) {
         const url = pyStr(g(body, 'url', ''));
         // 같은 문의를 두 번 받으면 쓰지 않고 앞 id 를 돌려준다 (1.0.37)
         const cid = validCid(g(body, 'cid', undefined)) ? g(body, 'cid', undefined) : null;
+        c.cid = cid;
         const prepare = () => {
             const src = askSource(c, folder, probe.request, url);
             if (src.origin) text = withSourceLines(text, sourceText(src.source, src.origin), src.from !== src.origin ? sourceText(src.from_label, src.from) : '');
@@ -2940,7 +3446,8 @@ function makeHandler(rx, server) {
             json(c, other ? 403 : 404, { ok: false, reason: other ? 'read-only' : 'not-found' });
             return;
         }
-        const r = say(text, { ask, kind: '완료', asksDir: folder, notes: pjoin(folder, 'notes.jsonl'), by: 'bar' });
+        const r = say(text, { ask, kind: '완료', asksDir: folder, notes: pjoin(folder, 'notes.jsonl'), by: 'bar', traceOn: false });
+        rx.tracer.emit('ask.done', { id: ask, ok: !!r.marked, why: 'bar' });
         json(c, 200, { ok: true, marked: r.marked });
     }
 
@@ -2968,11 +3475,13 @@ function makeHandler(rx, server) {
         if (!rx.forgeDir) { json(c, 404, { ok: false, reason: 'no-forge' }); return; }
         let ask;
         try { ask = await readAsk(c, rx.forgeDir); } catch (e) {
-            if (e instanceof AskError) { json(c, e.code, { ok: false, reason: e.reason }); return; }
+            if (e instanceof AskError) { c.trEmit('ask.reject', { ok: false, st: e.code, why: e.reason }); json(c, e.code, { ok: false, reason: e.reason }); return; }
+            c.trEmit('rx.error', { ok: false, st: 500, why: 'save' });
             err(`forge 문의를 저장하지 못했다: ${pyErrRepr(e)}\n`);
             json(c, 500, { ok: false, reason: 'save' });
             return;
         }
+        rx.tracer.emit(ask.dup ? 'ask.dup' : 'forge.recv', { id: ask.id, cid: c.cid, ok: true });
         if (ask.dup) { json(c, 200, { ok: true, id: ask.id, dup: true }); return; }
         rx.runOnAsk(ask, rx.onForge, rx.forgeDir);
         json(c, 200, { ok: true, id: ask.id });
@@ -3006,6 +3515,35 @@ function makeHandler(rx, server) {
         json(c, 200, { ok: true, saved: good - dropped, bad, dropped });
     }
 
+    function traceReject(c, code, reason) { c.trEmit('ask.reject', { ok: false, st: code, why: reason }); json(c, code, { ok: false, reason }); }   // 기록 줄의 why 는 응답 reason 과 같다
+    async function postTrace(c) {   // POST /trace (1.0.46) — receiver.post_trace 와 같다
+        if (!rx.trace) { json(c, 404, { ok: false, reason: 'off' }); return; }
+        const length = contentLength(c);
+        if (length === null || length < 0) { traceReject(c, 400, 'length'); return; }
+        if (length > TR.MAX_BODY) { traceReject(c, 413, 'too-large'); return; }
+        const raw = await c.read(length);
+        let body;
+        try { body = loadsBytes(raw.length ? raw : Buffer.from('{}')); } catch (e) {
+            if (e instanceof JsonError) { traceReject(c, 400, 'json'); return; }
+            throw e;
+        }
+        const now = new Date();
+        let rows, good, bad;
+        try { [rows, good, bad] = trRows(body, rx.project, now.getTime(), originHost(c.header('Origin', ''))); } catch (e) {
+            if (e instanceof TrBodyError) { traceReject(c, e.code, e.reason); return; }
+            throw e;
+        }
+        let lost;
+        try { lost = rx.tracer.accept(rows, trBidOf(body), now); } catch (e) {
+            err(`진단 기록을 쓰지 못했다: ${pyErrRepr(e)}\n`);
+            c.trEmit('rx.error', { ok: false, st: 500, why: 'save' });
+            json(c, 500, { ok: false, reason: 'save' });
+            return;
+        }
+        if (lost === null) { json(c, 200, { ok: true, saved: 0, bad: 0, dup: true }); return; }   // 같은 묶음 다시 — 한 번만
+        json(c, 200, { ok: true, saved: Math.min(good, rows.length - lost), bad });
+    }
+
     async function inboxSay(c) {
         if (!rx.selfOrigins.includes(c.header('Origin', '')) || !rx.selfOrigins.includes(`http://${c.header('Host', '')}`)) { c.sendError(403); return; }
         const body = await smallBody(c, 1024 * 1024);
@@ -3018,7 +3556,9 @@ function makeHandler(rx, server) {
             json(c, other ? 403 : 404, { ok: false, reason: other ? 'read-only' : 'not-found' });
             return;
         }
-        const r = say(text, { ask, kind, asksDir: rx.dir, notes: pjoin(rx.dir, 'notes.jsonl'), by: 'inbox' });
+        const r = say(text, { ask, kind, asksDir: rx.dir, notes: pjoin(rx.dir, 'notes.jsonl'), by: 'inbox', traceOn: false });
+        rx.tracer.emit('note.say', { id: ask, ok: true, why: TR_SAY_WORD[kind] });
+        if (r.marked && (kind === '완료' || kind === '안 함')) rx.tracer.emit('ask.done', { id: ask, ok: true, why: 'inbox' });
         json(c, 200, { ok: true, note: r.row, marked: r.marked });
     }
 
@@ -3029,6 +3569,7 @@ function makeHandler(rx, server) {
         if (c.path === '/done' && allowed(c)) return barDone(c);
         if (c.path === '/star' && allowed(c)) return barStar(c);
         if (c.path === '/activity' && allowed(c)) return postActivity(c);
+        if (c.path === '/trace' && allowed(c)) return postTrace(c);
         if (c.path !== '/ask' || !allowed(c)) { c.sendError(403); return; }
         if (!rx.keep) {
             if (rx.taken) { reply(c, 503, '{"ok":false,"reason":"busy"}'); return; }
@@ -3037,11 +3578,13 @@ function makeHandler(rx, server) {
         let ask;
         try { ask = await readAsk(c); } catch (e) {
             if (!rx.keep) rx.taken = false;
-            if (e instanceof AskError) { reply(c, e.code, dumps({ ok: false, reason: e.reason }, { ascii: true })); return; }
+            if (e instanceof AskError) { c.trEmit('ask.reject', { ok: false, st: e.code, why: e.reason }); reply(c, e.code, dumps({ ok: false, reason: e.reason }, { ascii: true })); return; }
+            c.trEmit('rx.error', { ok: false, st: 500, why: 'save' });
             err(`문의를 저장하지 못했다: ${pyErrRepr(e)}\n`);
             reply(c, 500, '{"ok":false,"reason":"save"}');
             return;
         }
+        rx.tracer.emit(ask.dup ? 'ask.dup' : 'ask.recv', { id: ask.id, cid: c.cid, ok: true });
         if (ask.dup) {   // 이미 받은 문의 — ASK 줄 · on-ask 를 다시 내지 않고 once 모드도 끝내지 않는다 (1.0.37)
             if (!rx.keep) rx.taken = false;
             json(c, 200, { ok: true, id: ask.id, dup: true });
@@ -3057,6 +3600,8 @@ function makeHandler(rx, server) {
     return async (c) => {
         const m = { GET: doGet, POST: doPost, OPTIONS: doOptions }[c.command];
         if (!m) { c.sendError(501, `Unsupported method (${strRepr(c.command)})`); return; }
+        const o = c.header('Origin', '');   // 허용 안 된 origin 의 요청(ping 포함)은 거절 한 줄(why=origin) — 같은 origin 은 1분에 한 줄
+        if (o && !rx.originOk(o)) { c.tr = true; rx.tracer.rejectOrigin(o, originHost(o)); }
         await m(c);
         if (c.after) {
             const after = c.after;
@@ -3071,9 +3616,11 @@ function makeHandler(rx, server) {
 async function serve(rx) {
     await rx.probeLink();   // 켜기 전에 한 번 (receiver.serve 와 같다)
     return new Promise((res) => {
-        let timer = null, busy = false;
+        let timer = null, usTimer = null, busy = false, started = false;
         const resolve = (code) => {   // 끝날 때 — 찾기를 멈추고 내 실행 파일을 지운다
             if (timer) clearInterval(timer);
+            if (usTimer) clearInterval(usTimer);
+            if (started) { started = false; rx.tracer.flushRejects(); rx.tracer.emit('serve.stop', { ok: true }); rx.tracer.finish(); }
             rx.removeRun();
             res(code);
         };
@@ -3084,7 +3631,7 @@ async function serve(rx) {
         srv.on('connection', (sock) => {
             socks.add(sock);
             sock.on('close', () => socks.delete(sock));
-            new Conn(sock, handler);   // eslint-disable-line no-new
+            new Conn(sock, handler, rx);   // eslint-disable-line no-new
         });
         srv.on('error', (e) => {
             err(`포트 ${rx.port} 를 잡지 못했다 (${strerror(e)}) — 누가 쓰고 있다. 다른 번호로 옮기지 않는다 · lsof -nP -iTCP:${rx.port} -sTCP:LISTEN\n`);
@@ -3093,6 +3640,11 @@ async function serve(rx) {
         srv.on('listening', () => {
             const al = rx.origins.concat(rx.anyLocal ? ['local(이 컴퓨터 전부)'] : []);
             rx.writeRun();
+            if (rx.usage) {
+                usTimer = setInterval(() => usKick(rx.dir, rx.usageRoot), usTickMs());
+                usTimer.unref();
+                usKick(rx.dir, rx.usageRoot);
+            }
             if (rx.link) {
                 timer = setInterval(async () => {
                     if (busy) return;
@@ -3101,6 +3653,8 @@ async function serve(rx) {
                 }, LINK_EVERY);
                 timer.unref();
             }
+            started = true;
+            rx.tracer.emit('serve.start', { ok: true, v: VERSION, why: rx.mode() });
             out(`READY http://127.0.0.1:${rx.port} · 허용 ${al.join(', ')} · 기록 ${rx.dir} · 프로젝트 ${rx.project || '-'} · ${rx.mode()}\n`);
         });
         process.on('SIGINT', () => { srv.close(); resolve(0); });
@@ -3110,6 +3664,790 @@ async function serve(rx) {
             resolve(1);
         }
     });
+}
+
+// ── 토큰 · 계정 기록 (usage.py 를 그대로 옮김, 1.0.46) ─────────────────────────────
+// 대화 기록을 읽기만 한다. 알고리즘 · 커서(usage/cursor.json) · 줄(usage/YYYY-MM-DD.jsonl) 은 Python 판과 같다. 설명은 usage.py 머리말.
+const US = {
+    KEEP_DEFAULT: 90, SETTLE_MS: 6 * 3600 * 1000, CHUNK: 4 * 1024 * 1024, DAY_MAX: 5 * 1024 * 1024,
+    LOCK_WAIT: 5000, LOCK_STALE: 3000, LOCK_HARD: 120000, SAY_KEEP_DAYS: 35, BG_BUDGET: 25000, CLI_BUDGET: 120000, TICK: 60000,
+    ASKS_N: 200, SESS_MAX: 5000, NUM_MAX: 1e12, UNKNOWN: '미확인',
+};
+const US_FIELDS = ['t', 'tool', 'acct', 'model', 'sid', 'sub', 'ask', 'n', 'in', 'cw', 'cr', 'out'];
+const usFolder = (base) => pjoin(base, 'usage');
+const usOffEnv = () => ['off', 'false', 'no', '0', 'none', '-'].includes((process.env.KOKBAR_USAGE || '').trim().toLowerCase());
+function usTickMs() { const v = parseFloat(process.env.KOKBAR_USAGE_TICK || ''); return v > 0 ? v * 1000 : US.TICK; }
+const usSha = (s, n = 16) => crypto.createHash('sha1').update(s, 'utf8').digest('hex').slice(0, n);
+const usNum = (v) => {
+    if (typeof v !== 'number' || !Number.isFinite(v)) return 0;
+    v = Math.trunc(v);
+    return v >= 0 && v <= US.NUM_MAX ? v : 0;
+};
+const usInt = (v) => (typeof v === 'number' && Number.isInteger(v) ? v : null);
+function usClock() { const v = (process.env.KOKBAR_USAGE_NOW || '').trim(); return /^\d+$/.test(v) ? Number(v) : Date.now(); }   // 시험이 시간을 앞당길 수 있게
+function usDayOfMs(t) { const d = new Date(Math.floor(t / 1000) * 1000); return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`; }
+function usParseTs(s) {
+    if (typeof s !== 'string') return null;
+    const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,9}))?(Z|[+-]\d{2}:\d{2})$/.exec(s);
+    if (!m) return null;
+    const [y, mo, d, h, mi, se] = [1, 2, 3, 4, 5, 6].map((i) => Number(m[i]));
+    const dt = new Date(Date.UTC(y, mo - 1, d, h, mi, se));
+    if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== mo - 1 || dt.getUTCDate() !== d || h > 23 || mi > 59 || se > 59) return null;
+    let ms = Math.floor(dt.getTime() / 1000) * 1000 + Number((m[7] || '0').slice(0, 3).padEnd(3, '0'));
+    const z = m[8];
+    if (z !== 'Z') { const off = (Number(z.slice(1, 3)) * 60 + Number(z.slice(4, 6))) * 60000; ms -= z[0] === '+' ? off : -off; }
+    return ms;
+}
+function usLocked(base, fn, wait = US.LOCK_WAIT) {   // usage.locked — trLocked 와 같은 O_EXCL 잠금 (usage/.lock.x)
+    const d = usFolder(base);
+    fs.mkdirSync(d, { recursive: true });
+    fs.closeSync(fs.openSync(pjoin(d, '.lock'), 'a'));
+    const xp = pjoin(d, '.lock.x');
+    const end = Date.now() + wait;
+    let spins = 0;   // 쉬지 않고 바로 다시 잡기는 100번까지 — 그다음은 마감을 본다 (R46-4)
+    for (;;) {
+        if (makeLock(xp)) break;
+        let age = 0; try { age = Date.now() - fs.statSync(xp).mtimeMs; } catch { if (spins++ < 100) continue; }
+        if (age > US.LOCK_STALE && spins++ < 100 && breakStale(xp, US.LOCK_HARD, () => { const a = Date.now() - fs.statSync(xp).mtimeMs; return a > US.LOCK_STALE && !trOwnerAlive(xp, a, US.LOCK_HARD); })) continue;
+        if (Date.now() > end) { const le = new Error('usage lock timeout'); le.lockTimeout = true; throw le; }
+        trSleep(5);
+    }
+    try { return fn(); } finally { try { fs.unlinkSync(xp); } catch { /* 이미 없음 */ } }
+}
+function usRealpath(p) { try { return fs.realpathSync(p); } catch { return path.resolve(p); } }
+const usIsDir = (p) => { try { return fs.statSync(p).isDirectory(); } catch { return false; } };
+const usIsFile = (p) => { try { return fs.statSync(p).isFile(); } catch { return false; } };
+const usLs = (p, errs) => { try { return fs.readdirSync(p).sort(); } catch { if (errs) errs.push(p); return []; } };
+const usHome = () => os.homedir();
+function usOrca(home, tail) {
+    const base = pjoin(home, 'Library', 'Application Support', 'orca', 'claude-profiles');
+    return usLs(base).map((n) => pjoin(base, n, 'home', ...tail));
+}
+function usClaudeRoots() {
+    const h = usHome();
+    const cand = [];
+    if (process.env.CLAUDE_CONFIG_DIR) cand.push(process.env.CLAUDE_CONFIG_DIR);
+    cand.push(pjoin(h, '.claude'));
+    for (const p of usOrca(h, [])) if (usIsDir(p)) cand.push(p);
+    const res = [], seen = new Set();
+    for (const c of cand) { const r = usRealpath(c); if (!seen.has(r) && usIsDir(pjoin(r, 'projects'))) { seen.add(r); res.push(r); } }
+    return res;
+}
+function usProfileFiles() {
+    const h = usHome();
+    const cand = [pjoin(h, '.claude.json')];
+    if (process.env.CLAUDE_CONFIG_DIR) cand.push(pjoin(process.env.CLAUDE_CONFIG_DIR, '.claude.json'));
+    for (const p of usOrca(h, ['.claude.json'])) cand.push(p);
+    const res = [], seen = new Set();
+    for (const c of cand) { const r = usRealpath(c); if (!seen.has(r) && usIsFile(r)) { seen.add(r); res.push(r); } }
+    return res;
+}
+function usLocalPart(email) {
+    if (typeof email !== 'string' || !email.includes('@')) return '';
+    return email.split('@')[0].replace(/[^A-Za-z0-9._+-]/g, '').slice(0, 40);
+}
+function usReadProfile(p) {
+    const d = JSON.parse(UTF8.decode(fs.readFileSync(p)));
+    const o = d && typeof d === 'object' && !Array.isArray(d) ? d.oauthAccount : null;
+    if (!o || typeof o !== 'object' || Array.isArray(o)) return [];
+    const name = usLocalPart(o.emailAddress);
+    return typeof o.accountUuid === 'string' && o.accountUuid && name ? [[usSha(o.accountUuid), name]] : [];
+}
+function usRefreshProfiles(st) {
+    const live = new Set();
+    for (const p of usProfileFiles()) {
+        const k = usSha(p);
+        live.add(k);
+        let s;
+        try { s = fs.statSync(p); } catch { continue; }
+        const sig = [Math.floor(s.mtimeMs), s.size];
+        const cur = st.profiles[k];
+        let ent;
+        if (cur && cur[0] === sig[0] && cur[1] === sig[1]) ent = cur[2];
+        else {
+            try { ent = usReadProfile(p); } catch { ent = cur ? cur[2] : []; }
+            st.profiles[k] = [sig[0], sig[1], ent];
+            st.dirty = true;
+        }
+        for (const [h, n] of ent) if (st.accts[h] !== n) { st.accts[h] = n; st.dirty = true; }
+    }
+    for (const k of Object.keys(st.profiles)) if (!live.has(k)) { delete st.profiles[k]; st.dirty = true; }
+}
+function usDisplayNames(accts) {
+    const cnt = {};
+    for (const n of Object.values(accts)) cnt[n] = (cnt[n] || 0) + 1;
+    const out = {};
+    for (const [h, n] of Object.entries(accts)) out[h] = cnt[n] > 1 ? `${n}#${h.slice(0, 4)}` : n;
+    return out;
+}
+function usAcctName(a, names, tool = 'claude') {
+    if (!a) return US.UNKNOWN;
+    return names[a] || (tool === 'codex' ? 'codex-' : 'claude-') + a.slice(0, 4);
+}
+function usLoadAliases(base) {
+    try {
+        const d = JSON.parse(UTF8.decode(fs.readFileSync(pjoin(usFolder(base), 'accounts.json'))));
+        const o = {};
+        if (d && typeof d === 'object' && !Array.isArray(d)) for (const [k, v] of Object.entries(d)) if (typeof v === 'string' && v.trim()) o[k] = v;
+        return o;
+    } catch { return {}; }
+}
+function usNewState() { return { v: 1, files: {}, seen: {}, pending: [], owners: {}, accts: {}, profiles: {}, lost: {}, bad: 0, err: 0, at: 0, done: false, batch: 0, unread: 0, rok: 0, dirty: false }; }
+const usPlain = (v) => v && typeof v === 'object' && !Array.isArray(v);
+function usLoadState(base) {
+    const st = usNewState();
+    let d;
+    try { d = JSON.parse(UTF8.decode(fs.readFileSync(pjoin(usFolder(base), 'cursor.json')))); } catch (e) {
+        return [st, e && e.code === 'ENOENT' ? 'none' : 'unreadable'];
+    }
+    if (!usPlain(d) || d.v !== 1) return [st, 'unreadable'];
+    for (const k of ['files', 'seen', 'owners', 'accts', 'profiles', 'lost']) if (usPlain(d[k])) st[k] = d[k];
+    if (Array.isArray(d.pending)) st.pending = d.pending;
+    for (const k of ['bad', 'err', 'at', 'batch', 'unread', 'rok']) if (usInt(d[k]) !== null) st[k] = d[k];
+    st.done = !!d.done;
+    return [st, ''];
+}
+function usSaveState(base, st) {
+    const d = usFolder(base);
+    fs.mkdirSync(d, { recursive: true });
+    const o = {};
+    for (const k of ['v', 'files', 'seen', 'pending', 'owners', 'accts', 'profiles', 'lost', 'bad', 'err', 'at', 'done', 'batch', 'unread', 'rok']) o[k] = st[k];
+    const tmp = pjoin(d, `cursor.json.tmp-${process.pid}`);
+    fs.writeFileSync(tmp, JSON.stringify(o));
+    fs.renameSync(tmp, pjoin(d, 'cursor.json'));
+}
+function usLostCounts(st) {
+    const o = {};
+    for (const [d, n] of Object.entries(st.lost)) if (usInt(n) && n > 0) o[d] = n;
+    return o;
+}
+function usCrash(point) {   // 시험용 — KOKBAR_USAGE_CRASH=<지점> 이면 그 지점에서 죽은 것처럼 예외 (뒷정리 없음)
+    if (process.env.KOKBAR_USAGE_CRASH === point) throw new Error('시험용 중단 ' + point);
+}
+function usWriteAll(fd, data) { while (data.length) { const w = fs.writeSync(fd, data); data = data.subarray(w); } }
+function usWriteJsonAtomic(p, obj) {
+    const tmp = `${p}.tmp-${process.pid}`;
+    fs.writeFileSync(tmp, JSON.stringify(obj));
+    fs.renameSync(tmp, p);
+}
+const usCmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+function usPlanRows(base, st, entries) {
+    const groups = new Map();
+    for (const e of entries) {
+        const [ts, tool, acct, model, sid, sub, c, i, w, r, o] = e;
+        const ask = e.length > 11 ? e[11] : '';
+        const key = JSON.stringify([usDayOfMs(ts), tool, acct, model, sid, sub ? 1 : 0, ask]);
+        let g = groups.get(key);
+        if (!g) { g = [0, 0, 0, 0, 0, 0]; groups.set(key, g); }
+        g[0] = Math.max(g[0], ts); g[1] += c; g[2] += i; g[3] += w; g[4] += r; g[5] += o;
+    }
+    const keys = [...groups.keys()].map((k) => [JSON.parse(k), k]).sort((a, b) => {
+        for (let x = 0; x < 7; x++) { const p = a[0][x], q = b[0][x]; const c = usCmp(p, q); if (c) return c; }
+        return 0;
+    });
+    const byday = new Map();
+    for (const [key, raw] of keys) {
+        const [day, tool, acct, model, sid, sub, ask] = key;
+        const g = groups.get(raw);
+        const row = { t: g[0], tool, acct, model, sid };
+        if (sub) row.sub = true;
+        if (ask) row.ask = ask;
+        Object.assign(row, { n: g[1], in: g[2], cw: g[3], cr: g[4], out: g[5] });
+        if (!byday.has(day)) byday.set(day, []);
+        byday.get(day).push(row);
+    }
+    const d = usFolder(base);
+    const plan = new Map(), sizes = {};
+    for (const day of [...byday.keys()].sort()) {
+        const p = pjoin(d, day + '.jsonl');
+        let size = 0;
+        try { size = fs.statSync(p).size; } catch { size = 0; }
+        const sz0 = size;
+        const outb = [];
+        let lost = 0;
+        for (const r of byday.get(day)) {
+            const b = Buffer.from(JSON.stringify(r) + '\n', 'utf8');
+            if (!lost && size + b.length <= US.DAY_MAX) { outb.push(b); size += b.length; } else lost += 1;
+        }
+        if (outb.length) { plan.set(day, Buffer.concat(outb)); sizes[day] = sz0; }
+        if (lost) { st.lost[day] = (usInt(st.lost[day]) || 0) + lost; st.dirty = true; }
+    }
+    return [plan, sizes];
+}
+// 내보낼 항목 → 날짜 파일. 쓰기 전에 의도(묶음 번호 · 파일별 쓰기 전 크기)를 남기고 · 쓰고 · 커서(묶음 번호 포함)를 저장한 뒤 의도를 지운다 (usage.commit_rows)
+function usCommitRows(base, st, entries) {
+    if (!entries.length) return;
+    const [plan, sizes] = usPlanRows(base, st, entries);
+    const d = usFolder(base);
+    fs.mkdirSync(d, { recursive: true });
+    if (plan.size) {
+        const batch = st.batch + 1;
+        usCrash('before-intent');
+        usWriteJsonAtomic(pjoin(d, 'intent.json'), { b: batch, sizes });
+        usCrash('after-intent');
+        for (const day of [...plan.keys()].sort()) {
+            const fd = fs.openSync(pjoin(d, day + '.jsonl'), 'a');
+            try {
+                const data = plan.get(day);
+                if (process.env.KOKBAR_USAGE_CRASH === 'partial') {
+                    usWriteAll(fd, data.subarray(0, Math.max(1, Math.floor(data.length / 2))));
+                    usCrash('partial');
+                }
+                usWriteAll(fd, data);
+            } finally { fs.closeSync(fd); }
+            usCrash('written');
+        }
+        st.batch = batch;
+    }
+    st.dirty = true;
+    usCrash('before-cursor');
+    usSaveState(base, st);
+    st.dirty = false;
+    usCrash('after-cursor');
+    try { fs.unlinkSync(pjoin(d, 'intent.json')); } catch { /* 이미 없음 */ }
+}
+class UsIntentError extends Error {}   // intent.json 이 있는데 못 읽거나 깨졌다 — 지우지 않고 이번 수집을 멈춘다
+function usReadIntent(base) {   // → ['none'|'ok'|'unreadable', 의도]
+    let it;
+    try { it = JSON.parse(UTF8.decode(fs.readFileSync(pjoin(usFolder(base), 'intent.json')))); } catch (e) {
+        return [e && e.code === 'ENOENT' ? 'none' : 'unreadable', null];
+    }
+    if (!(usPlain(it) && usInt(it.b) !== null && usPlain(it.sizes))) return ['unreadable', null];
+    if (!Object.entries(it.sizes).every(([d, n]) => /^\d{4}-\d{2}-\d{2}$/.test(d) && usInt(n) !== null && n >= 0)) return ['unreadable', null];   // 되돌릴 크기를 모르면 멈춘다 (G7U02)
+    return ['ok', it];
+}
+function usRecover(base, st, why) {   // usage.recover
+    const ip = pjoin(usFolder(base), 'intent.json');
+    const [state, it] = usReadIntent(base);
+    if (state === 'none') return;
+    if (state === 'unreadable') throw new UsIntentError(ip);
+    if (why !== 'unreadable' && it.b > st.batch) {
+        for (const [day, size] of Object.entries(it.sizes)) {
+            const p = pjoin(usFolder(base), day + '.jsonl');
+            try {
+                if (fs.statSync(p).size > size) { if (size === 0) fs.unlinkSync(p); else fs.truncateSync(p, size); }
+            } catch { /* 이미 없음 */ }
+        }
+    }
+    try { fs.unlinkSync(ip); } catch { /* 이미 없음 */ }
+}
+function usPurge(base, nowMs, keep) {
+    const cd = new Date(nowMs);
+    const cut = usDayOfMs(new Date(cd.getFullYear(), cd.getMonth(), cd.getDate() - keep).getTime());
+    for (const name of usLs(usFolder(base))) {
+        const m = /^(\d{4}-\d{2}-\d{2})\.jsonl$/.exec(name);
+        if (m && m[1] < cut) { try { fs.unlinkSync(pjoin(usFolder(base), name)); } catch { /* 이미 없음 */ } }
+    }
+}
+const US_B_USAGE = Buffer.from('"usage"'), US_B_ACCT = Buffer.from('"accountUuid"'), US_B_META = Buffer.from('"session_meta"'), US_B_TURN = Buffer.from('"turn_context"'), US_B_TOK = Buffer.from('"total_token_usage"');
+const usNewFile = (kind, sid, sub, par, inproj) => ({ off: 0, ino: 0, k: kind, sid, sub: sub ? 1 : 0, par, cur: '', inproj, lastts: 0, model: '', cx: [0, 0, 0, 0] });
+const usInRoot = (cwd, root) => typeof cwd === 'string' && (cwd === root || cwd.startsWith(root + '/'));
+function usOwnerAt(owners, ts) {
+    let cur = '';
+    for (const [t, h] of owners) { if (t <= ts) cur = h; else break; }
+    return cur;
+}
+function usAddCall(ctx, ts, tool, acct, model, sid, sub, c, i, w, r, o) {
+    ctx.st.pending.push([ts, tool, acct, model, sid, sub ? 1 : 0, c, i, w, r, o]);
+    ctx.st.dirty = true;
+    ctx.calls += c;
+}
+function usClaudeLine(ctx, fs_, line) {
+    const owner = line.indexOf(US_B_ACCT) >= 0 && line.length < 4000;
+    if (line.indexOf(US_B_USAGE) < 0 && !owner) return;
+    let d;
+    try { d = JSON.parse(UTF8.decode(line)); } catch { ctx.bad += 1; return; }
+    if (!usPlain(d)) return;
+    const t = d.type;
+    if (t === 'session-owner') {
+        const u = d.accountUuid;
+        if (typeof u === 'string' && u) {
+            const h = usSha(u);
+            fs_.cur = h;
+            if (!ctx.st.owners[fs_.sid]) ctx.st.owners[fs_.sid] = [];
+            const tl = ctx.st.owners[fs_.sid];
+            if (!fs_.sub && (!tl.length || tl[tl.length - 1][1] !== h)) { tl.push([fs_.lastts, h]); ctx.st.dirty = true; }
+        }
+        return;
+    }
+    if (t !== 'assistant') return;
+    if (fs_.inproj < 0) fs_.inproj = usInRoot(d.cwd, ctx.root) ? 1 : 0;
+    if (fs_.inproj !== 1) return;
+    const m = d.message;
+    const u = usPlain(m) ? m.usage : null;
+    const ts = usParseTs(d.timestamp);
+    if (!usPlain(u) || ts === null) return;
+    if (ts > fs_.lastts) fs_.lastts = ts;
+    if (ts < ctx.cutoff) return;
+    const model = m.model;
+    if (typeof model !== 'string' || !model || model.startsWith('<')) return;
+    let vals = [usNum(u.input_tokens), usNum(u.cache_creation_input_tokens), usNum(u.cache_read_input_tokens), usNum(u.output_tokens)];
+    const mid = typeof m.id === 'string' && m.id ? m.id : (typeof d.uuid === 'string' && d.uuid ? d.uuid : '');
+    let c = 1;
+    if (mid) {
+        const k = usSha(mid, 12);
+        const old = ctx.st.seen[k];
+        if (old === undefined) ctx.st.seen[k] = vals.concat([Math.floor(ts / 86400000)]);
+        else {
+            const delta = [0, 1, 2, 3].map((x) => Math.max(0, vals[x] - old[x]));
+            if (!delta.some((x) => x)) return;
+            for (let x = 0; x < 4; x++) if (delta[x]) old[x] = vals[x];
+            vals = delta; c = 0;
+        }
+        ctx.st.dirty = true;
+    }
+    if (!vals.some((x) => x)) return;
+    const sub = fs_.sub || d.isSidechain === true;
+    const acct = fs_.cur || (fs_.sub ? usOwnerAt(ctx.st.owners[fs_.par] || [], ts) : '');
+    usAddCall(ctx, ts, 'claude', acct, model, fs_.sid, sub, c, ...vals);
+}
+function usCodexLine(ctx, fs_, line) {
+    let kind;
+    if (line.indexOf(US_B_META) >= 0) kind = 'meta';
+    else if (line.indexOf(US_B_TURN) >= 0) kind = 'turn';
+    else if (line.indexOf(US_B_TOK) >= 0) kind = 'tok';
+    else return;
+    let d;
+    try { d = JSON.parse(UTF8.decode(line)); } catch { ctx.bad += 1; return; }
+    if (!usPlain(d)) return;
+    const p = usPlain(d.payload) ? d.payload : {};
+    const t = d.type;
+    if (kind === 'meta' && t === 'session_meta') {
+        if (fs_.inproj < 0) fs_.inproj = usInRoot(p.cwd, ctx.root) ? 1 : 0;
+        const a = p.creator_account_id;
+        if (typeof a === 'string' && a) fs_.cur = usSha(a);
+    } else if (kind === 'turn' && t === 'turn_context') {
+        if (typeof p.model === 'string' && p.model) fs_.model = p.model;
+    } else if (kind === 'tok' && t === 'event_msg' && p.type === 'token_count') {
+        if (fs_.inproj !== 1) return;
+        const tu = usPlain(p.info) ? p.info.total_token_usage : null;
+        const ts = usParseTs(d.timestamp);
+        if (!usPlain(tu) || ts === null) return;
+        const inp = usNum(tu.input_tokens), cached = usNum(tu.cached_input_tokens), cw = usNum(tu.cache_write_input_tokens), o = usNum(tu.output_tokens);
+        const cur = [Math.max(0, inp - cached - cw), cw, cached, o];
+        const cx = fs_.cx;
+        const delta = [0, 1, 2, 3].map((x) => Math.max(0, cur[x] - cx[x]));
+        for (let x = 0; x < 4; x++) if (cur[x] > cx[x]) cx[x] = cur[x];
+        ctx.st.dirty = true;
+        if (ts < ctx.cutoff || !delta.some((x) => x)) return;
+        usAddCall(ctx, ts, 'codex', fs_.cur, fs_.model || 'unknown', fs_.sid, false, 1, ...delta);
+    }
+}
+function usScanFile(ctx, p, fs_, deadline) {
+    let s;
+    try { s = fs.statSync(p); } catch { return true; }
+    if (fs_.ino !== s.ino || s.size < fs_.off) {
+        const keep = fs_.cx;
+        Object.assign(fs_, usNewFile(fs_.k, fs_.sid, fs_.sub, fs_.par, fs_.inproj));
+        fs_.cx = keep;
+        fs_.ino = s.ino;
+        ctx.st.dirty = true;
+    }
+    if (ctx.skip && fs_.off === 0 && !fs_.seen_once) { fs_.off = s.size; fs_.seen_once = 1; ctx.st.dirty = true; return true; }
+    if (s.size === fs_.off) return true;
+    const handler = fs_.k === 'c' ? usClaudeLine : usCodexLine;
+    let fd;
+    try { fd = fs.openSync(p, 'r'); } catch { ctx.st.err += 1; ctx.unread += 1; ctx.st.dirty = true; return true; }
+    try {
+        let carry = Buffer.alloc(0);
+        let pos = fs_.off;
+        const buf = Buffer.alloc(US.CHUNK);
+        for (;;) {
+            if (Date.now() > deadline) return false;
+            const n = fs.readSync(fd, buf, 0, buf.length, pos);
+            if (n <= 0) break;
+            pos += n;
+            const data = carry.length ? Buffer.concat([carry, buf.subarray(0, n)]) : Buffer.from(buf.subarray(0, n));
+            const j = data.lastIndexOf(10);
+            if (j < 0) { carry = data; continue; }
+            let a = 0;
+            for (;;) {
+                const e = data.indexOf(10, a);
+                if (e < 0 || e > j) break;
+                if (e > a) handler(ctx, fs_, data.subarray(a, e));
+                a = e + 1;
+            }
+            fs_.off += j + 1;
+            carry = data.subarray(j + 1);
+            ctx.st.dirty = true;
+        }
+    } finally { fs.closeSync(fd); }
+    return true;
+}
+const usEncDir = (root) => root.replace(/[^A-Za-z0-9]/g, '-');
+function usWalkJsonl(dir, out) {   // sorted(os.walk) 와 같은 순서 — 폴더 경로 문자열 순 · 그 안 파일 이름 순
+    const dirs = [];
+    const rec = (d) => { dirs.push(d); for (const n of usLs(d)) { const q = pjoin(d, n); if (usIsDir(q)) rec(q); } };
+    rec(dir);
+    dirs.sort(usCmp);
+    for (const d of dirs) for (const n of usLs(d)) if (n.endsWith('.jsonl') && usIsFile(pjoin(d, n))) out.push(pjoin(d, n));
+}
+function usClaudeFiles(root, errs) {
+    const main = [], subs = [];
+    const e = usEncDir(root);
+    for (const cr of usClaudeRoots()) {
+        const pd = pjoin(cr, 'projects');
+        for (const name of usLs(pd, errs)) {
+            if (name !== e && !name.startsWith(e + '-')) continue;
+            const ini = name === e ? 1 : -1;
+            const d = pjoin(pd, name);
+            for (const n of usLs(d, errs)) {
+                const p = pjoin(d, n);
+                if (n.endsWith('.jsonl') && usIsFile(p)) main.push([p, 'c', n.slice(0, -6).slice(0, 8), 0, n.slice(0, -6).slice(0, 8), ini]);
+                else if (usIsDir(pjoin(p, 'subagents'))) {
+                    const fl = [];
+                    usWalkJsonl(pjoin(p, 'subagents'), fl);
+                    for (const f of fl) subs.push([f, 'c', n.slice(0, 8), 1, n.slice(0, 8), ini]);
+                }
+            }
+        }
+    }
+    return main.concat(subs);
+}
+function usCodexFiles(nowMs, keep, errs) {   // 폴더 날짜가 아니라 파일 수정 시각으로 고른다
+    const base = pjoin(usHome(), '.codex', 'sessions');
+    const out = [];
+    const cut = (nowMs - (keep + 1) * 86400000) / 1000;
+    if (!usIsDir(base)) return out;
+    for (const y of usLs(base, errs)) for (const m of usLs(pjoin(base, y), errs)) for (const d of usLs(pjoin(base, y, m), errs)) {
+        const dd = pjoin(base, y, m, d);
+        for (const n of usLs(dd, errs)) {
+            if (!n.endsWith('.jsonl')) continue;
+            const pth = pjoin(dd, n);
+            try { if (fs.statSync(pth).mtimeMs / 1000 < cut) continue; } catch { continue; }
+            const mm = /-([0-9a-f]{8})-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.jsonl$/.exec(n);
+            const sid = mm ? mm[1] : usSha(n, 8);
+            out.push([pth, 'x', sid, 0, sid, -1]);
+        }
+    }
+    return out;
+}
+function usAskMs(asksDir, ask) {
+    let text;
+    try { text = readText(pjoin(asksDir, 'asks.md')); } catch { return 0; }
+    const re = /^- \[[ x]\] (\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}) · (\S+)/gm;
+    let m;
+    while ((m = re.exec(text))) {
+        if (m[6] === ask) {
+            const t = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4]), Number(m[5])).getTime();
+            return Number.isNaN(t) ? 0 : t;
+        }
+    }
+    return 0;
+}
+function usSessionEnv() {
+    for (const k of ['CLAUDE_CODE_SESSION_ID', 'CODEX_THREAD_ID', 'CODEX_SESSION_ID']) { const v = (process.env[k] || '').trim(); if (v) return Array.from(v).slice(0, 8).join(''); }
+    return '';
+}
+const usSaysDir = (base) => pjoin(usFolder(base), 'says');
+// say 이력 한 줄 — {s, a, m, t}. 날짜별 파일 usage/says/YYYY-MM-DD.jsonl 에 append 한 번 (usage.record_say) — 다시 쓰거나 rename 하지 않는다
+function usRecordSay(base, sid, ask, askMs, nowMs) {
+    fs.mkdirSync(usSaysDir(base), { recursive: true });
+    const line = Buffer.from(JSON.stringify({ s: sid, a: ask, m: askMs, t: nowMs }) + '\n', 'utf8');
+    const fd = fs.openSync(pjoin(usSaysDir(base), usDayOfMs(nowMs) + '.jsonl'), 'a');
+    try { usWriteAll(fd, line); } finally { fs.closeSync(fd); }
+}
+// usage.load_says — fromTs 하루 전부터의 이력 → Map(세션 → {t:[], m:[], a:[]}) (시각 순). 폴더가 없으면 빈 것, 못 읽으면 예외
+function usLoadSays(base, fromTs) {
+    const idx = new Map();
+    let names;
+    try { names = fs.readdirSync(usSaysDir(base)).filter((n) => /^\d{4}-\d{2}-\d{2}\.jsonl$/.test(n)).sort(); } catch (e) {
+        if (e && e.code === 'ENOENT') return idx;
+        throw e;
+    }
+    const first = usDayOfMs(fromTs - 86400000);
+    const rows = [];
+    for (const n of names) {
+        if (n.slice(0, 10) < first) continue;
+        let data;
+        try { data = fs.readFileSync(pjoin(usSaysDir(base), n)); } catch (e) { if (e && e.code === 'ENOENT') continue; throw e; }
+        const j = data.lastIndexOf(10);
+        if (j < 0) continue;
+        let a = 0;
+        for (;;) {
+            const e = data.indexOf(10, a);
+            if (e < 0 || e > j) break;
+            const ln = data.subarray(a, e);
+            a = e + 1;
+            let d;
+            try { d = JSON.parse(UTF8.decode(ln)); } catch { continue; }
+            if (!usPlain(d) || typeof d.s !== 'string' || typeof d.a !== 'string' || usInt(d.t) === null) continue;
+            rows.push([d.t, usInt(d.m) || 0, d.s, d.a]);
+        }
+    }
+    rows.sort((x, y) => x[0] - y[0]);
+    for (const [t, m, sid, a] of rows) {
+        let e = idx.get(sid);
+        if (!e) { e = { t: [], m: [], a: [] }; idx.set(sid, e); }
+        e.t.push(t); e.m.push(m); e.a.push(a);
+    }
+    return idx;
+}
+// usage.ask_of — ts 이후 첫 say 가 그 호출을 맡는다 (시작 = max(바로 앞 say 시각, 문의가 생긴 시각) < ts <= say 시각)
+function usAskOf(idx, sid, ts) {
+    const e = idx.get(sid);
+    if (!e) return '';
+    let lo = 0, hi = e.t.length;
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (e.t[mid] < ts) lo = mid + 1; else hi = mid; }
+    if (lo >= e.t.length) return '';
+    const start = Math.max(lo ? e.t[lo - 1] : 0, e.m[lo]);
+    return ts > start ? e.a[lo] : '';
+}
+// usage.purge_says — 35일이 지났고 아직 못 처리한 가장 이른 호출의 날보다 앞인 이력 파일만 통째로 지운다
+function usPurgeSays(base, nowMs, earliestMs) {
+    let names;
+    try { names = fs.readdirSync(usSaysDir(base)); } catch { return; }
+    let cutD = usDayOfMs(nowMs - US.SAY_KEEP_DAYS * 86400000);
+    if (earliestMs !== null) { const ed = usDayOfMs(earliestMs); if (ed < cutD) cutD = ed; }
+    for (const n of names) {
+        if (/^\d{4}-\d{2}-\d{2}\.jsonl$/.test(n) && n.slice(0, 10) < cutD) { try { fs.unlinkSync(pjoin(usSaysDir(base), n)); } catch { /* 이미 없음 */ } }
+    }
+}
+function usPendingSays(base, st) {
+    if (!st.pending.length) return new Map();
+    return usLoadSays(base, usEarliest(st));
+}
+function usEarliest(st) {   // 펼침(spread)은 수십만 개에서 터진다
+    let m = null;
+    for (const e of st.pending) if (m === null || e[0] < m) m = e[0];
+    return m;
+}
+function usRunCollect(base, root, st, budgetMs, nowMs, keep, skip) {
+    const deadline = Date.now() + budgetMs;
+    const ctx = { st, cutoff: nowMs - keep * 86400000, root, calls: 0, bad: 0, unread: 0, skip };
+    usRefreshProfiles(st);
+    const errs = [];
+    const files = usClaudeFiles(root, errs).concat(usCodexFiles(nowMs, keep, errs));
+    const live = new Set();
+    let done = true;
+    let seenFiles = 0;
+    for (const [p, kind, sid, sub, par, ini] of files) {
+        const k = usSha(p);
+        live.add(k);
+        let f = st.files[k];
+        if (!f) { f = st.files[k] = usNewFile(kind, sid, sub, par, ini); st.dirty = true; }
+        seenFiles += 1;
+        if (!usScanFile(ctx, p, f, deadline)) { done = false; break; }
+    }
+    if (done) {
+        for (const k of Object.keys(st.files)) if (!live.has(k)) { delete st.files[k]; st.dirty = true; }
+        ctx.unread += errs.length;
+        const un = ctx.unread, ok = Math.max(0, seenFiles - ctx.unread);
+        if (st.unread !== un || st.rok !== ok) { st.unread = un; st.rok = ok; st.dirty = true; }
+    }
+    st.bad += ctx.bad;
+    if (ctx.bad) st.dirty = true;
+    const cutDay = Math.floor((nowMs - keep * 86400000) / 86400000);
+    for (const k of Object.keys(st.seen)) { const v = st.seen[k]; if (v.length > 4 && v[4] < cutDay) { delete st.seen[k]; st.dirty = true; } }
+    st.done = done;
+    st.at = nowMs;
+    return ctx;
+}
+// pending 중 say 이력에 맞는 호출은 그 문의를 붙이고, SETTLE_MS 지난 것은 문의 없이 → 내보낼 항목들 (usage.flush_pending)
+function usFlushPending(st, nowMs, idx) {
+    const keepL = [], outL = [];
+    for (const e of st.pending) {
+        const ts = e[0];
+        const ask = usAskOf(idx, e[4], ts);
+        if (ask) outL.push(e.slice(0, 11).concat([ask]));
+        else if (nowMs - ts > US.SETTLE_MS) outL.push(e.slice(0, 11));
+        else keepL.push(e);
+    }
+    if (outL.length) { st.pending = keepL; st.dirty = true; }
+    return outL;
+}
+function usCollect(base, root, { budget = US.BG_BUDGET, wait = US.LOCK_WAIT, nowMs = null, keep = US.KEEP_DEFAULT } = {}) {
+    if (usOffEnv()) return { ok: true, off: true, calls: 0, bad: 0, done: true };
+    nowMs = nowMs === null ? usClock() : nowMs;
+    try {
+        return usLocked(base, () => {
+            let [st, why] = usLoadState(base);
+            if (why === 'unreadable') { st = usNewState(); st.err += 1; }
+            usRecover(base, st, why);
+            const ctx = usRunCollect(base, root, st, budget, nowMs, keep, why === 'unreadable');
+            const outL = usFlushPending(st, nowMs, usPendingSays(base, st));
+            usPurge(base, nowMs, keep);
+            usCommitRows(base, st, outL);
+            if (st.dirty || why) usSaveState(base, st);
+            if (st.done && st.unread === 0) usPurgeSays(base, nowMs, usEarliest(st));
+            return { ok: true, calls: ctx.calls, bad: ctx.bad, done: st.done };
+        }, wait);
+    } catch (e) {
+        if (e && e.lockTimeout) return { ok: true, busy: true, calls: 0, bad: 0, done: false };
+        if (e instanceof UsIntentError) return { ok: false, error: 'IntentUnreadable', calls: 0, bad: 0, done: false };
+        return { ok: false, error: (e && e.constructor && e.constructor.name) || 'Error', calls: 0, bad: 0, done: false };
+    }
+}
+// say 끝 — 이력 한 줄만 남기고 수집은 하지 않는다 (usage.note_say · on_say)
+function usOnSay(asksDir, root, ask) {
+    try {
+        if (usOffEnv()) return false;
+        const ident = /^[A-Za-z0-9_-]{1,64}$/.test(ask || '') ? ask : '';
+        const sid = usSessionEnv();
+        if (!(ident && sid)) return false;
+        usRecordSay(asksDir, sid, ident, usAskMs(asksDir, ident), usClock());
+        return true;
+    } catch { return false; }
+}
+let usChild = null;
+function usKick(base, root) {   // 수신기 안 — 이벤트 루프를 막지 않으려고 따로 프로세스를 띄워 수집한다 (이미 돌고 있으면 건너뜀)
+    if (usOffEnv() || (usChild && usChild.exitCode === null && !usChild.killed)) return false;
+    try {
+        usChild = spawn(process.execPath, [SELF, 'usage', '--dir', base, '--collect-only', '--project-dir', root], { stdio: 'ignore', env: process.env });
+        usChild.on('error', () => {});
+        usChild.unref();
+        return true;
+    } catch { return false; }
+}
+function usReadRows(base, day) {
+    let data;
+    try { data = fs.readFileSync(pjoin(usFolder(base), day + '.jsonl')); } catch (e) { return [[], e && e.code === 'ENOENT' ? 'no-usage' : 'unreadable', 0]; }
+    const rows = [];
+    let bad = 0;
+    let a = 0;
+    for (;;) {
+        let e = data.indexOf(10, a);
+        const last = e < 0;
+        if (last) e = data.length;
+        const ln = data.subarray(a, e);
+        if (ln.toString('utf8').trim()) {
+            let d = null;
+            try { d = JSON.parse(UTF8.decode(ln)); } catch { d = undefined; }
+            const r = d === undefined ? null : usCleanRow(d);
+            if (r === null) bad += 1; else rows.push(r);
+        }
+        if (last) break;
+        a = e + 1;
+    }
+    return [rows, '', bad];
+}
+function usCleanRow(d) {
+    if (!usPlain(d)) return null;
+    const t = usInt(d.t);
+    if (t === null || (d.tool !== 'claude' && d.tool !== 'codex') || typeof d.acct !== 'string' || typeof d.model !== 'string' || typeof d.sid !== 'string') return null;
+    return { t, tool: d.tool, acct: d.acct, model: d.model, sid: d.sid, sub: d.sub === true, ask: typeof d.ask === 'string' ? d.ask : '', n: usNum(d.n), in: usNum(d.in), cw: usNum(d.cw), cr: usNum(d.cr), out: usNum(d.out) };
+}
+const usZero = (extra) => Object.assign({}, extra, { n: 0, in: 0, cw: 0, cr: 0, out: 0 });
+const usAdd = (acc, r) => { for (const k of ['n', 'in', 'cw', 'cr', 'out']) acc[k] += r[k]; };
+const usTotal = (a) => a.in + a.cw + a.cr + a.out;
+const usSorted = (vals, name) => vals.slice().sort((a, b) => (usTotal(b) - usTotal(a)) || usCmp(a[name], b[name]));
+function usDays(base) {
+    return usLs(usFolder(base)).map((n) => /^(\d{4}-\d{2}-\d{2})\.jsonl$/.exec(n)).filter(Boolean).map((m) => m[1]).sort().reverse().slice(0, 120);
+}
+function usRealDay(day) {   // usage._real_day — 달력에 있는 날짜인가
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day || '') || day < '1970') return false;
+    const [y, m, d] = day.split('-').map(Number), t = new Date(y, m - 1, d);
+    return t.getFullYear() === y && t.getMonth() === m - 1 && t.getDate() === d;
+}
+function usData(base, project = '', on = true, day = '', daysN = 0, version = '', now = null) {
+    now = now === null ? usClock() : now;
+    const have = usDays(base);
+    const today = usDayOfMs(now);
+    const valid = usRealDay(day);
+    const one = valid && !daysN;
+    const end = valid ? day : today;
+    const n = one ? 1 : (daysN >= 1 && daysN <= 120 ? daysN : 7);
+    const [ey, em, ed] = end.split('-').map(Number);
+    const window = [];
+    for (let i = 0; i < n; i++) { const d = new Date(ey, em - 1, ed - i); window.push(`${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`); }
+    const [st, why] = usLoadState(base);
+    let readWhy = why === 'unreadable' ? 'unreadable' : '';
+    const rows = [];
+    let bad = 0;
+    for (const dd of window) {
+        const [rs, w, b] = usReadRows(base, dd);
+        if (w === 'unreadable') readWhy = 'unreadable';
+        for (const r of rs) rows.push(r);
+        bad += b;
+    }
+    if (!readWhy && st.unread > 0) readWhy = st.rok === 0 ? 'unreadable' : 'partial';   // 원본 파일을 못 열었다 — 하나도 못 읽었으면 실패, 일부면 일부 빠짐
+    const intentBad = usReadIntent(base)[0] === 'unreadable';   // 의도 기록을 못 읽거나 깨졌다 — 수집이 멈춰 있다
+    if (intentBad) readWhy = 'unreadable';
+    let idx = new Map();
+    try { idx = usPendingSays(base, st); } catch { /* 이력을 못 읽어도 자료는 낸다 */ }
+    const names = usDisplayNames(st.accts);
+    for (const e of st.pending) {
+        if (e.length >= 11 && window.includes(usDayOfMs(e[0]))) rows.push({ t: e[0], tool: e[1], acct: e[2], model: e[3], sid: e[4], sub: !!e[5], ask: usAskOf(idx, e[4], e[0]), n: e[6], in: e[7], cw: e[8], cr: e[9], out: e[10] });
+    }
+    const al = usLoadAliases(base);
+    const tot = usZero({});
+    const byAcct = new Map(), byModel = new Map(), byDay = new Map(), byAsk = new Map(), sessAsk = new Map();
+    const get = (m, k, mk) => { let v = m.get(k); if (!v) { v = mk(); m.set(k, v); } return v; };
+    for (const r of rows) {
+        const nm = usAcctName(r.acct, names, r.tool);
+        const a = Object.prototype.hasOwnProperty.call(al, nm) ? al[nm] : (Object.prototype.hasOwnProperty.call(al, r.acct) ? al[r.acct] : nm);
+        usAdd(tot, r);
+        usAdd(get(byAcct, r.tool + '\0' + a, () => usZero({ tool: r.tool, acct: a })), r);
+        usAdd(get(byModel, r.tool + '\0' + r.model, () => usZero({ tool: r.tool, model: r.model })), r);
+        const dy = usDayOfMs(r.t);
+        usAdd(get(byDay, dy, () => usZero({ day: dy })), r);
+        usAdd(get(byAsk, r.ask, () => usZero({ ask: r.ask })), r);
+        get(sessAsk, r.ask, () => new Set()).add(r.sid);
+    }
+    const asks = usSorted([...byAsk.entries()].map(([k, v]) => Object.assign({}, v, { sessions: sessAsk.get(k).size })), 'ask');
+    const lost = usLostCounts(st);
+    return {
+        ok: readWhy !== 'unreadable', read: readWhy, unread: st.unread, intent: intentBad ? 'unreadable' : '', project, server: version, usage: !!on, day: end, span: n, days: have, window, totals: tot,
+        accts: usSorted([...byAcct.values()], 'acct'), models: usSorted([...byModel.values()], 'model'),
+        by_day: [...byDay.values()].sort((a, b) => usCmp(b.day, a.day)), asks: asks.slice(0, US.ASKS_N), asks_total: asks.length,
+        pending: st.pending.length, collect: { at: st.at, done: st.done, bad: st.bad, err: st.err, none: why === 'none' },
+        bad_rows: bad, lost: window.reduce((s, d) => s + (lost[d] || 0), 0),
+    };
+}
+const usFmt = (n) => Number(n).toLocaleString('en-US');
+function usRenderText(d) {
+    const t = d.totals;
+    const o = [d.span > 1 ? `토큰 · 계정 기록 — ${d.window[d.window.length - 1]} ~ ${d.window[0]}` : `토큰 · 계정 기록 — ${d.day}`];
+    if (!d.usage) o[0] += ' (꺼짐)';
+    if (d.intent === 'unreadable') o.push('읽기 실패 — 수집 의도 기록(usage/intent.json)을 못 읽거나 깨져서 수집을 멈췄다 (두 번 세지 않으려고 지우지 않았다 · 권한을 보고, 안 되면 usage 폴더를 지워 처음부터 다시 센다)');
+    else if (d.read === 'unreadable') o.push(d.unread ? `읽기 실패 — 대화 기록 파일 ${d.unread}개를 못 읽었다 (아래 숫자는 믿지 않는다 · 권한 · 디스크를 본다)` : '읽기 실패 — 기록 파일을 못 읽었다 (아래 숫자는 믿지 않는다 · 권한 · 디스크를 본다)');
+    else if (d.read === 'partial') o.push(`일부 빠짐 — 대화 기록 파일 ${d.unread}개를 못 읽었다 (아래 숫자는 그만큼 모자란다 · 권한을 본다)`);
+    o.push(`문의 읽기 ${usFmt(t.in + t.cw)} · 답변 쓰기 ${usFmt(t.out)} · 다시 읽음 ${usFmt(t.cr)} · 호출 ${t.n}`);
+    const c = d.collect;
+    if (c.none) o.push('아직 수집한 적 없다');
+    else if (!c.done) o.push('수집이 아직 끝나지 않았다 — 다시 열면 이어서 읽는다');
+    if (c.bad || d.bad_rows) o.push(`깨진 줄 ${c.bad + d.bad_rows}개는 건너뛰었다`);
+    if (d.lost) o.push(`하루 한도를 넘어 못 쓴 줄 ${d.lost}개`);
+    for (const [title, key, rows] of [['계정별', 'acct', d.accts], ['모델별', 'model', d.models], ['날짜별', 'day', d.by_day]]) {
+        if (rows.length) {
+            o.push(`${title}:`);
+            for (const a of rows) o.push(`  ${a[key]} — 읽기 ${usFmt(a.in + a.cw)} · 쓰기 ${usFmt(a.out)} · 다시 읽음 ${usFmt(a.cr)} · ${a.n}회`);
+        }
+    }
+    if (d.asks.length) {
+        o.push('문의별 (어림값 — 한 세션이 여러 일을 섞으면 섞인다):');
+        for (const a of d.asks.slice(0, 20)) o.push(`  ${a.ask || '문의 없음'} — 읽기 ${usFmt(a.in + a.cw)} · 쓰기 ${usFmt(a.out)} · 다시 읽음 ${usFmt(a.cr)} · ${a.n}회`);
+    }
+    if (!t.n && !d.asks.length && d.read !== 'unreadable') o.push('기록 없음');
+    return o.join('\n') + '\n';
+}
+function usPage() { return readText(pjoin(PY_DIR, 'usage.html')); }
+function usRoot(asksDir, st) {   // cli.usage_root
+    const p = process.env.KOKBAR_PROJECT_DIR || st.get('project_dir', null, 'serve', '');
+    return p ? realpath(expanduser(p)) : slProjectRoot(asksDir, st.path ? dirname(st.path) : null);
+}
+function cmdUsage(a, st) {   // cli.cmd_usage
+    const base = expanduser(st.get('dir', a.dir, 'serve', process.cwd()));
+    const daysN = a.days || 0;
+    if (usOffEnv() || a.usage === 'off') {
+        const d = usData(base, '', false, a.day || '', daysN, VERSION);
+        out(a.json ? JSON.stringify(d) + '\n' : usRenderText(d));
+        return 0;
+    }
+    if (a.project_dir) process.env.KOKBAR_PROJECT_DIR = a.project_dir;
+    if (!a.no_collect) usCollect(base, usRoot(base, st), { budget: US.CLI_BUDGET, wait: US.LOCK_WAIT });
+    if (a.collect_only) return 0;
+    const d = usData(base, '', true, a.day || '', daysN, VERSION);
+    out(a.json ? JSON.stringify(d) + '\n' : usRenderText(d));
+    return 0;
+}
+function usOnSayCmd(a, asksDir, st) {   // cli._usage_on_say — 실패해도 say 는 그대로
+    try {
+        if (a.project_dir) process.env.KOKBAR_PROJECT_DIR = a.project_dir;
+        if (['off', 'false', 'no', '0'].includes(a.usage) || usOffEnv()) return;
+        const d = expanduser(asksDir);
+        usOnSay(d, usRoot(d, st), a.ask || '');
+    } catch { /* 조용히 */ }
 }
 
 // ── 명령 (cli.py) ────────────────────────────────────────────────
@@ -3146,6 +4484,9 @@ async function cmdServe(a, st) {
     let sources = st.get('sources', a.source, 'serve', []);
     if (typeof sources === 'string') sources = sources.split(',').map((x) => strip(x)).filter(Boolean);
     else if (isPlainObj(sources)) sources = Object.entries(sources).map(([k, v]) => `${k}=${pyStr(v)}`);
+    let keepDays = st.get('trace_keep', a.trace_keep, 'serve', TR.KEEP_DEFAULT);
+    keepDays = typeof keepDays === 'boolean' ? null : pyInt(keepDays);
+    if (keepDays === null || !(keepDays >= 1 && keepDays <= 365)) { err('--trace-keep 은 1~365 (일)\n'); return 1; }
     const rx = new Receiver({
         port, origins: origins.map(pyStr), folder: expanduser(folder), project: st.get('project', a.project, 'serve', ''), keep: a.keep || mode === 'continuous',
         also: also.map(alsoSpec), version: st.get('version', a.version, 'serve', ''),
@@ -3153,6 +4494,8 @@ async function cmdServe(a, st) {
         forgeDir: offValue(st.get('forge_dir', a.forge_dir, 'serve', defaultForgeDir())), onForge: st.get('on_forge', a.on_forge, 'serve', ''),
         sources: sources.map(sourceSpec), sourcesFile: st.get('sources_file', a.sources_file, 'serve', null),
         activity: actOn(st.get('activity', a.activity, 'serve', true)),
+        trace: actOn(st.get('trace', a.trace, 'serve', true)), traceKeep: keepDays,
+        usage: actOn(st.get('usage', a.usage, 'serve', true)), usageRoot: (a.project_dir || process.env.KOKBAR_PROJECT_DIR) ? realpath(expanduser(a.project_dir || process.env.KOKBAR_PROJECT_DIR)) : null,
         link: actOn(st.get('link', null, 'serve', 'auto')),   // Atelier 연동 (link 1) — cli.py 와 같다
         ...serverLogOpts(a, st, folder),
     });
@@ -3162,6 +4505,13 @@ async function cmdServe(a, st) {
     }
     if (!rx.origins.length && !rx.anyLocal) err('허용 origin 이 없다 — 화면에서 보내기 · 기록은 403. /ping · /v/ · /inbox 만 된다 (--allow-origin 으로 준다)\n');
     return serve(rx);
+}
+
+function cmdTrace(a, st) {   // cli.cmd_trace (1.0.46)
+    const base = expanduser(st.get('dir', a.dir, 'serve', process.cwd()));
+    const d = trData(base, '', true, a.day || '', a.id || '', !!a.errors);
+    out(a.json ? dumps(d) + '\n' : trRenderText(d));
+    return 0;
 }
 
 function cmdSay(a, st) {
@@ -3184,6 +4534,7 @@ function cmdSay(a, st) {
     else if (a.ask) {
         try { markRead(expanduser(asksDir), [a.ask]); } catch (e) { if (!e.code) throw e; }
     }
+    usOnSayCmd(a, asksDir, st);
     const ts = r.row ? r.row.ts : '-';
     out(['남김', ts, a.kind, a.ask || '-', ...(a.card ? [`${a.card}→${a.state || '-'}`] : [])].join(' ') + '\n');
     return 0;
@@ -3321,11 +4672,13 @@ function cmdVersion(a, st) {
 // ── 인자 (argparse 흉내 — 같은 받아들임 · 같은 오류 · 종료 코드 2) ──
 // argparse 가 COLUMNS=80 으로 찍는 도움말 그대로 (Python 판 --help 출력)
 const HELP = {
-    top: "usage: kokbar [-h]\n              {serve,say,wait,read,mcp,release,vendor,doctor,snippet,version}\n              ...\n\n콕바 1.0 — 수신기 · say · release · vendor · doctor · snippet\n\npositional arguments:\n  {serve,say,wait,read,mcp,release,vendor,doctor,snippet,version}\n    serve               수신기 (옛 serve_ask.py 와 같은 인자)\n    say                 채팅에 말 남기기 · 완료 처리\n    wait                receiver.log 에 새 ASK 줄이 올 때까지 기다린다 (--source 로 출처 거르기)\n    read                문의를 읽었다고 남긴다 — 막대 기록에 「읽음」 (wait 로 받으면 저절로)\n    mcp                 MCP 서버 (stdio) — kokbar_pending · kokbar_get ·\n                        kokbar_reply\n    release             build/kokbar.js + 서버 스냅샷 → releases/<버전>/ (덮어쓰기 거절)\n    vendor              releases/<버전> 을 <폴더>/<버전>/ 에 풀고 체크섬 검사\n    doctor              릴리스 · vendor 폴더 · 수신기 점검\n    snippet             붙이는 코드 한 토막\n    version             프로그램 버전 · 있는 릴리스\n\noptions:\n  -h, --help            show this help message and exit\n",
-    serve: "usage: kokbar serve [-h] [--origin ORIGIN] [--dir DIR] [--project PROJECT]\n                    [--mode {once,continuous}] [--keep] [--also 이름=문의폴더[:답폴더]]\n                    [--version VERSION] [--releases RELEASES]\n                    [--on-ask ON_ASK] [--forge-dir FORGE_DIR]\n                    [--on-forge ON_FORGE] [--source 포트=이름]\n                    [--sources-file SOURCES_FILE] [--server-log 파일]\n                    [--server-log-lines N] [--activity on|off]\n                    [port]\n\npositional arguments:\n  port                  묶을 포트 (KOKBAR_PORT · [serve] port). 기본값 없음\n\noptions:\n  -h, --help            show this help message and exit\n  --origin ORIGIN, --allow-origin ORIGIN\n                        받아 줄 화면 주소, 스킴 · 호스트 · 포트까지 (여러 번). local = 이 컴퓨터 화면\n                        전부(포트 무관). 없으면 KOKBAR_ORIGINS(콤마) → [serve] origins\n  --dir DIR, --output-dir DIR\n                        asks.md · asks/ 를 남길 폴더 (KOKBAR_DIR · dir · 기본: 지금 폴더)\n  --project PROJECT     /ping 에 실을 프로젝트 이름 (막대의 data-project 와 같게)\n  --mode {once,continuous}\n                        once = 한 건 받고 끝(기본) · continuous = 계속\n  --keep                --mode continuous 와 같다 (옛 이름)\n  --also 이름=문의폴더[:답폴더]  다른 기록을 읽기 전용으로 섞는다\n  --version VERSION     GET /kokbar.js 가 내줄 고정 버전 (예 1.0.0)\n  --releases RELEASES   릴리스 폴더 (기본 <콕바 폴더>/releases)\n  --on-ask ON_ASK       새 문의마다 띄울 셸 명령 — 표준입력에 문의 JSON\n  --forge-dir FORGE_DIR\n                        막대 「!」 문의(콕바 자체)를 남길 폴더 (KOKBAR_FORGE_DIR · 기본: <콕바\n                        폴더>/inbox 가 있으면 그것 · off 면 끔)\n  --on-forge ON_FORGE   「!」 문의마다 띄울 셸 명령 — 표준입력에 문의 JSON (예: forge 세션 깨우기)\n  --source 포트=이름        출처 이름표 — 그 포트(또는 호스트:포트) 화면에서 온 문의에 붙일 이름 (여러 번). 예\n                        15127=feat-newsletter\n  --sources-file SOURCES_FILE\n                        출처 이름표 JSON {\"15127\": \"feat-newsletter\"} — 바뀌면 다시 읽는다\n                        (기본 <문의폴더>/sources.json)\n  --server-log 파일       서버 로그 꼬리 (1.0.41) — 문의마다 이 파일에서 실패 시각 근처 줄(못 읽으면 마지막\n                        N줄)을 가려 붙인다. 프로젝트 폴더 기준 · 그 밖은 거절 · 이름 칸 * 는 회전 파일 (여러\n                        번)\n  --server-log-lines N  서버 로그 꼬리 줄 수 (기본 80, 1~400)\n  --activity on|off     활동 기록 받기 (기본 on · KOKBAR_ACTIVITY · [serve] activity)\n",
-    say: "usage: kokbar say [-h] [--ask ASK] [--kind {진행,완료,질문,안 함}] [--dir DIR]\n                  [--asks-dir ASKS_DIR] [--notes NOTES] [--label LABEL]\n                  [--card CARD] [--state STATE] [--hook HOOK] [--need]\n                  [--img FILE]\n                  [text ...]\n\npositional arguments:\n  text\n\noptions:\n  -h, --help            show this help message and exit\n  --ask ASK\n  --kind {진행,완료,질문,안 함}\n  --dir DIR             기록 폴더 — 문의(asks.md)와 답(notes.jsonl)이 같은 폴더일 때\n  --asks-dir ASKS_DIR   asks.md 가 있는 폴더\n  --notes NOTES         답 파일(.jsonl) 또는 그 폴더\n  --label LABEL         그 문의에 붙일 이름 (labels.json)\n  --card CARD           카드 id (hook 에 넘긴다 · notes 의 card)\n  --state STATE         카드 상태 (hook 에 넘긴다)\n  --hook HOOK           프로젝트 특유 동작 — 셸 명령, 표준입력에 JSON\n  --need                사용자 결정을 기다린다 — 막대 · 기록의 「확인 필요」 에 뜬다\n  --img FILE            답에 붙일 사진 (PNG · JPEG, 한 장 5MB · 4장까지) — 앞에 전= · 후= 를\n                        붙이면 꼬리표 (예 --img 후=after.png)\n",
+    top: "usage: kokbar [-h]\n              {serve,say,wait,read,mcp,release,vendor,doctor,trace,usage,snippet,version}\n              ...\n\n콕바 1.0 — 수신기 · say · release · vendor · doctor · snippet\n\npositional arguments:\n  {serve,say,wait,read,mcp,release,vendor,doctor,trace,usage,snippet,version}\n    serve               수신기 (옛 serve_ask.py 와 같은 인자)\n    say                 채팅에 말 남기기 · 완료 처리\n    wait                receiver.log 에 새 ASK 줄이 올 때까지 기다린다 (--source 로 출처 거르기)\n    read                문의를 읽었다고 남긴다 — 막대 기록에 「읽음」 (wait 로 받으면 저절로)\n    mcp                 MCP 서버 (stdio) — kokbar_pending · kokbar_get ·\n                        kokbar_reply\n    release             build/kokbar.js + 서버 스냅샷 → releases/<버전>/ (덮어쓰기 거절)\n    vendor              releases/<버전> 을 <폴더>/<버전>/ 에 풀고 체크섬 검사\n    doctor              릴리스 · vendor 폴더 · 수신기 점검\n    trace               진단 기록 요약 — 어긋난 문의 · 연결 · 판 (trace/ 폴더)\n    usage               토큰 · 계정 기록 요약 — 문의 읽기 · 답변 쓰기 · 다시 읽음 (usage/ 폴더)\n    snippet             붙이는 코드 한 토막\n    version             프로그램 버전 · 있는 릴리스\n\noptions:\n  -h, --help            show this help message and exit\n",
+    serve: "usage: kokbar serve [-h] [--origin ORIGIN] [--dir DIR] [--project PROJECT]\n                    [--mode {once,continuous}] [--keep] [--also 이름=문의폴더[:답폴더]]\n                    [--version VERSION] [--releases RELEASES]\n                    [--on-ask ON_ASK] [--forge-dir FORGE_DIR]\n                    [--on-forge ON_FORGE] [--source 포트=이름]\n                    [--sources-file SOURCES_FILE] [--server-log 파일]\n                    [--server-log-lines N] [--activity on|off]\n                    [--trace on|off] [--usage on|off]\n                    [--project-dir PROJECT_DIR] [--trace-keep N]\n                    [port]\n\npositional arguments:\n  port                  묶을 포트 (KOKBAR_PORT · [serve] port). 기본값 없음\n\noptions:\n  -h, --help            show this help message and exit\n  --origin ORIGIN, --allow-origin ORIGIN\n                        받아 줄 화면 주소, 스킴 · 호스트 · 포트까지 (여러 번). local = 이 컴퓨터 화면\n                        전부(포트 무관). 없으면 KOKBAR_ORIGINS(콤마) → [serve] origins\n  --dir DIR, --output-dir DIR\n                        asks.md · asks/ 를 남길 폴더 (KOKBAR_DIR · dir · 기본: 지금 폴더)\n  --project PROJECT     /ping 에 실을 프로젝트 이름 (막대의 data-project 와 같게)\n  --mode {once,continuous}\n                        once = 한 건 받고 끝(기본) · continuous = 계속\n  --keep                --mode continuous 와 같다 (옛 이름)\n  --also 이름=문의폴더[:답폴더]  다른 기록을 읽기 전용으로 섞는다\n  --version VERSION     GET /kokbar.js 가 내줄 고정 버전 (예 1.0.0)\n  --releases RELEASES   릴리스 폴더 (기본 <콕바 폴더>/releases)\n  --on-ask ON_ASK       새 문의마다 띄울 셸 명령 — 표준입력에 문의 JSON\n  --forge-dir FORGE_DIR\n                        막대 「!」 문의(콕바 자체)를 남길 폴더 (KOKBAR_FORGE_DIR · 기본: <콕바\n                        폴더>/inbox 가 있으면 그것 · off 면 끔)\n  --on-forge ON_FORGE   「!」 문의마다 띄울 셸 명령 — 표준입력에 문의 JSON (예: forge 세션 깨우기)\n  --source 포트=이름        출처 이름표 — 그 포트(또는 호스트:포트) 화면에서 온 문의에 붙일 이름 (여러 번). 예\n                        15127=feat-newsletter\n  --sources-file SOURCES_FILE\n                        출처 이름표 JSON {\"15127\": \"feat-newsletter\"} — 바뀌면 다시 읽는다\n                        (기본 <문의폴더>/sources.json)\n  --server-log 파일       서버 로그 꼬리 (1.0.41) — 문의마다 이 파일에서 실패 시각 근처 줄(못 읽으면 마지막\n                        N줄)을 가려 붙인다. 프로젝트 폴더 기준 · 그 밖은 거절 · 이름 칸 * 는 회전 파일 (여러\n                        번)\n  --server-log-lines N  서버 로그 꼬리 줄 수 (기본 80, 1~400)\n  --activity on|off     활동 기록 받기 (기본 on · KOKBAR_ACTIVITY · [serve] activity)\n  --trace on|off        진단 기록 받기 (기본 on · KOKBAR_TRACE · [serve] trace)\n  --usage on|off        토큰 · 계정 기록 모으기 (기본 on · KOKBAR_USAGE · [serve] usage)\n  --project-dir PROJECT_DIR\n                        대화 기록을 모을 프로젝트 폴더 (기본: 문의 폴더에서 찾은 프로젝트 루트 ·\n                        KOKBAR_PROJECT_DIR)\n  --trace-keep N        진단 기록 보관 일수 (기본 14, 1~365)\n",
+    say: "usage: kokbar say [-h] [--ask ASK] [--usage on|off]\n                  [--project-dir PROJECT_DIR] [--kind {진행,완료,질문,안 함}]\n                  [--dir DIR] [--asks-dir ASKS_DIR] [--notes NOTES]\n                  [--label LABEL] [--card CARD] [--state STATE] [--hook HOOK]\n                  [--need] [--img FILE]\n                  [text ...]\n\npositional arguments:\n  text\n\noptions:\n  -h, --help            show this help message and exit\n  --ask ASK\n  --usage on|off        off 면 이 say 에서 토큰 기록을 모으지 않는다 (KOKBAR_USAGE)\n  --project-dir PROJECT_DIR\n                        토큰 기록을 모을 프로젝트 폴더 (KOKBAR_PROJECT_DIR)\n  --kind {진행,완료,질문,안 함}\n  --dir DIR             기록 폴더 — 문의(asks.md)와 답(notes.jsonl)이 같은 폴더일 때\n  --asks-dir ASKS_DIR   asks.md 가 있는 폴더\n  --notes NOTES         답 파일(.jsonl) 또는 그 폴더\n  --label LABEL         그 문의에 붙일 이름 (labels.json)\n  --card CARD           카드 id (hook 에 넘긴다 · notes 의 card)\n  --state STATE         카드 상태 (hook 에 넘긴다)\n  --hook HOOK           프로젝트 특유 동작 — 셸 명령, 표준입력에 JSON\n  --need                사용자 결정을 기다린다 — 막대 · 기록의 「확인 필요」 에 뜬다\n  --img FILE            답에 붙일 사진 (PNG · JPEG, 한 장 5MB · 4장까지) — 앞에 전= · 후= 를\n                        붙이면 꼬리표 (예 --img 후=after.png)\n",
     wait: "usage: kokbar wait [-h] [--log LOG] [--dir DIR] [--source 이름|포트|호스트:포트]\n                   [--after 문의 id] [--count COUNT] [--timeout TIMEOUT]\n\noptions:\n  -h, --help            show this help message and exit\n  --log LOG             수신기 표준출력을 받는 파일 (기본 <--dir>/receiver.log)\n  --dir DIR             기록 폴더 — --log 가 없으면 그 안의 receiver.log\n  --source 이름|포트|호스트:포트\n                        이 출처의 문의만 (여러 번). 이어 묻기는 처음 문의의 출처로 본다 — 어느 화면에서 쳤든 그\n                        세션이 받는다\n  --after 문의 id         그 문의 줄 다음부터 본다 (다시 걸 때 그 사이 온 것을 놓치지 않게). 없으면 지금 끝부터\n  --count COUNT         몇 건 받고 끝낼까 (기본 1)\n  --timeout TIMEOUT     초. 지나면 종료 코드 3 (기본 없음)\n",
     read: "usage: kokbar read [-h] [--dir DIR] 문의 id [문의 id ...]\n\npositional arguments:\n  문의 id\n\noptions:\n  -h, --help  show this help message and exit\n  --dir DIR   기록 폴더 (asks.md · reads.json)\n",
+    usage: "usage: kokbar usage [-h] [--dir DIR] [--day DAY] [--days DAYS] [--json]\n                    [--project-dir PROJECT_DIR] [--usage on|off]\n                    [--no-collect] [--collect-only]\n\noptions:\n  -h, --help            show this help message and exit\n  --dir DIR, --output-dir DIR\n                        기록 폴더 (KOKBAR_DIR · dir · 기본: 지금 폴더)\n  --day DAY             날짜 하나 YYYY-MM-DD\n  --days DAYS           오늘까지 N일 (기본 7, 1~120)\n  --json                /usage/data 와 같은 JSON\n  --project-dir PROJECT_DIR\n                        대화 기록을 모을 프로젝트 폴더 (기본: 문의 폴더에서 찾은 프로젝트 루트 ·\n                        KOKBAR_PROJECT_DIR)\n  --usage on|off        off 면 모으지 않고 읽기만\n  --no-collect          모으지 않고 지금 기록만 본다\n  --collect-only        모으기만 하고 끝 (뒤에서 도는 일꾼용)\n",
+    trace: "usage: kokbar trace [-h] [--dir DIR] [--day DAY] [--id ID] [--errors] [--json]\n\noptions:\n  -h, --help            show this help message and exit\n  --dir DIR, --output-dir DIR\n                        기록 폴더 (KOKBAR_DIR · dir · 기본: 지금 폴더)\n  --day DAY             날짜 YYYY-MM-DD (기본 오늘)\n  --id ID               문의 id 또는 cid 하나만\n  --errors              어긋난 것만\n  --json                /trace/data 와 같은 JSON\n",
     snippet: "usage: kokbar snippet [-h] [--port PORT] [--version VERSION]\n                      [--project PROJECT] [--preset PRESET] [--src SRC]\n                      [{html,react,next}]\n\npositional arguments:\n  {html,react,next}\n\noptions:\n  -h, --help         show this help message and exit\n  --port PORT\n  --version VERSION\n  --project PROJECT\n  --preset PRESET\n  --src SRC          vendor 로 푼 파일 주소 (예 /kokbar/1.0.0/kokbar.js)\n",
     version: "usage: kokbar version [-h]\n\noptions:\n  -h, --help  show this help message and exit\n",
 };
@@ -3341,13 +4694,13 @@ const PARSERS = {
             opt(['--mode'], 'mode', 'store', { choices: ['once', 'continuous'] }), opt(['--keep'], 'keep', 'true'), opt(['--also'], 'also', 'append'),
             opt(['--version'], 'version'), opt(['--releases'], 'releases'), opt(['--on-ask'], 'on_ask'), opt(['--forge-dir'], 'forge_dir'),
             opt(['--on-forge'], 'on_forge'), opt(['--source'], 'source', 'append'), opt(['--sources-file'], 'sources_file'),
-            opt(['--server-log'], 'server_log', 'append'), opt(['--server-log-lines'], 'server_log_lines'), opt(['--activity'], 'activity'),
+            opt(['--server-log'], 'server_log', 'append'), opt(['--server-log-lines'], 'server_log_lines'), opt(['--activity'], 'activity'), opt(['--usage'], 'usage'), opt(['--project-dir'], 'project_dir'), opt(['--trace'], 'trace'), opt(['--trace-keep'], 'trace_keep'),
         ],
         positional: { dest: 'port', name: 'port', nargs: '?', dflt: null },
     },
     say: {
         options: [
-            opt(['--ask'], 'ask', 'store', { dflt: '' }), opt(['--kind'], 'kind', 'store', { dflt: '진행', choices: SAY_KINDS }),
+            opt(['--ask'], 'ask', 'store', { dflt: '' }), opt(['--usage'], 'usage'), opt(['--project-dir'], 'project_dir'), opt(['--kind'], 'kind', 'store', { dflt: '진행', choices: SAY_KINDS }),
             opt(['--dir'], 'dir'), opt(['--asks-dir'], 'asks_dir'), opt(['--notes'], 'notes'), opt(['--label'], 'label', 'store', { dflt: '' }),
             opt(['--card'], 'card', 'store', { dflt: '' }), opt(['--state'], 'state', 'store', { dflt: '' }), opt(['--hook'], 'hook'), opt(['--need'], 'need', 'true'), opt(['--img'], 'img', 'append'),
         ],
@@ -3362,6 +4715,15 @@ const PARSERS = {
         positional: null,
     },
     read: { options: [opt(['--dir'], 'dir')], positional: { dest: 'ids', name: '문의 id', nargs: '+', dflt: null } },
+    trace: {
+        options: [opt(['--dir', '--output-dir'], 'dir'), opt(['--day'], 'day'), opt(['--id'], 'id'), opt(['--errors'], 'errors', 'true'), opt(['--json'], 'json', 'true')],
+        positional: null,
+    },
+    usage: {
+        options: [opt(['--dir', '--output-dir'], 'dir'), opt(['--day'], 'day'), opt(['--days'], 'days', 'store', { dflt: 0, type: 'int' }), opt(['--json'], 'json', 'true'), opt(['--project-dir'], 'project_dir'),
+            opt(['--usage'], 'usage'), opt(['--no-collect'], 'no_collect', 'true'), opt(['--collect-only'], 'collect_only', 'true')],
+        positional: null,
+    },
     snippet: {
         options: [
             opt(['--port'], 'port'), opt(['--version'], 'version'), opt(['--project'], 'project'), opt(['--preset'], 'preset', 'store', { dflt: 'generic' }), opt(['--src'], 'src'),
@@ -3370,7 +4732,7 @@ const PARSERS = {
     },
     version: { options: [], positional: null },
 };
-const COMMANDS = ['serve', 'say', 'wait', 'read', 'mcp', 'release', 'vendor', 'doctor', 'snippet', 'version'];
+const COMMANDS = ['serve', 'say', 'wait', 'read', 'mcp', 'release', 'vendor', 'doctor', 'trace', 'usage', 'snippet', 'version'];
 
 function convert(pname, spec, value, label) {
     let v = value;
@@ -3529,7 +4891,17 @@ async function main(argv) {
         throw e;
     }
     if (!parsed.cmd) { out(HELP.top); return 1; }
-    if (parsed.pyOnly) { err(`kokbar ${parsed.cmd}: ${PY_ONLY_MSG}\n`); return 1; }
+    if (parsed.pyOnly) {
+        err(`kokbar ${parsed.cmd}: ${PY_ONLY_MSG}\n`);
+        // doctor 전체는 Python 판에만 있지만 진단 기록 한 줄은 이 판도 보여 준다 (r49) — cli.cmd_doctor 의 같은 줄. 거절(1)은 그대로
+        if (parsed.cmd === 'doctor') {
+            try {
+                const base = expanduser(new Settings().get('dir', null, 'serve', process.cwd()));
+                err(`  --  진단 기록 ${trFolder(base)} — ${trFolderSize(base)} 바이트 · 오늘 판 어긋남 ${trData(base, '', true).summary.mismatch}건\n`);
+            } catch (e) { /* 설정이 깨졌으면 거절 글만 */ }
+        }
+        return 1;
+    }
     let st;
     try { st = new Settings(); } catch (e) {
         if (e instanceof TomlError || e instanceof SyntaxError || e.code) { err(`kokbar.toml 을 읽지 못했다: ${e.message}\n`); return 1; }
@@ -3542,6 +4914,8 @@ async function main(argv) {
             case 'say': return cmdSay(a, st);
             case 'wait': return await cmdWait(a, st);
             case 'read': return cmdRead(a, st);
+            case 'trace': return cmdTrace(a, st);
+            case 'usage': return cmdUsage(a, st);
             case 'snippet': return cmdSnippet(a, st);
             case 'version': return cmdVersion(a, st);
             default: return 1;

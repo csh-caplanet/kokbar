@@ -4,7 +4,11 @@ FROM python:3.12-alpine
 WORKDIR /src
 COPY pyproject.toml README.md LICENSE ./
 COPY server ./server
+COPY releases /opt/kokbar/releases
 RUN pip install --no-cache-dir . && rm -rf /src && adduser -D -u 1000 kokbar && mkdir /data && chown kokbar /data
+
+# GET /kokbar.js serves releases/<KOKBAR_VERSION>/kokbar.js — the release workflow passes the tag's version.
+ARG KOKBAR_VERSION=1.0.45
 
 # Inside the container we must bind 0.0.0.0; publish the port on the host's 127.0.0.1 only (see compose.yaml).
 # The receiver allows a non-loopback bind only in a container (/.dockerenv · /run/.containerenv) or with KOKBAR_I_KNOW_PUBLIC=1
@@ -14,7 +18,8 @@ ENV KOKBAR_BIND=0.0.0.0 \
     KOKBAR_PORT=8790 \
     KOKBAR_DIR=/data \
     KOKBAR_MODE=continuous \
-    KOKBAR_VERSION=1.0.17 \
+    KOKBAR_VERSION=$KOKBAR_VERSION \
+    KOKBAR_RELEASES=/opt/kokbar/releases \
     KOKBAR_FORGE_DIR=off \
     PYTHONDONTWRITEBYTECODE=1
 

@@ -96,7 +96,8 @@ class VoteProfile(unittest.TestCase):
             cli.main(['init', '--dir', d, '--project', 'x', '--port', '8799'])
             text = (Path(d) / '.devtools' / 'config.toml').read_text(encoding='utf-8')
         self.assertNotIn('~/Projects/forge', text)   # oss-gate: ok
-        self.assertIn(str(FORGE_ROOT), text)
+        # 2026-12-11 hunt2 F6: 커밋 대상 파일에 이 맥의 절대 경로를 넣지 않는다 (예전 기대값 assertIn 을 뒤집음)
+        self.assertNotIn(str(FORGE_ROOT), text)
 
 
 class W10Hub(AtelierCase):

@@ -4,7 +4,7 @@
 Atelier 채팅 막대(1.0 vendor 고정 판 + preset atelier)는 askUrl = <Atelier 출처>/__at/v1 로 붙인다 — 막대가 askUrl 뒤에 /ping · /ask … 를 붙인다.
 
   GET  /__at/v1/ping?n=        {ok, tool:"atelier", kokbar_compat:1, v:1, project, server, link:1, caps, activity:false, n?}      public
-  POST /__at/v1/ask            text/plain JSON {text, url, images:[dataURL…], kind?, cid?} → {ok, id[, dup]}                      origin
+  POST /__at/v1/ask            text/plain JSON {text, url, images:[dataURL…], kind?, cid?} → {ok, id[, dup][, cid_ignored]}                    origin
                                같은 cid 는 한 번만(문의 id = cid 에서 만든 12자리). 연동이 켜졌으면 대기열 → 콕바 수신기 POST /ask
   GET  /__at/v1/history        ?limit(30, ≤500)&kind → {ok, total, open, kinds, sources:{}, items:[…최신부터]}                     origin · token
                                항목 = 허브 막대와 같은 칸 + src:'' · kokbar(짝 콕바 문의 id) · link('sent' · 'queued' · '')
@@ -12,7 +12,9 @@ Atelier 채팅 막대(1.0 vendor 고정 판 + preset atelier)는 askUrl = <Ateli
   GET  /__at/v1/events?since=  {ok, epoch, last, events:[{seq, ts, ask, end, who, by, what}], more} — 끝난 Atelier 문의(완료 · 취소)    origin · token
   GET  /__at/ping              {ok, tool:"atelier", version, link:1, board, project, nonce, port, caps, kokbar:{state, version, port, compat, why}}  public
                                콕바 수신기(link=auto)가 data/run.json 과 맞대어 이 Atelier 를 믿는다 (nonce)
-  GET  /__at/link              연동 상태 전부 {kokbar:{…}, queue, inbox_cards, activity_url, inbox_url, mode, auto_cards}       origin · token
+  POST /__at/v1/trace          text/plain JSON {project?, bid?, events:[…최대 200], lost?} 64KB → {ok, saved, bad} — 막대의 진단 사건   origin
+                               400 json · shape / 409 project / 413 too-large · too-many / 404 off ([atelier] trace = false). ping caps 에 'trace' (끄면 빠짐)
+  GET  /__at/link              연동 상태 전부 {kokbar:{…}, queue, inbox_cards, activity_url, inbox_url, trace_url, mode, auto_cards}   origin · token
   GET  /__at/kokbar.js         콕바 1.0 막대 고정 판 (Atelier 채팅 막대 — preset atelier, askUrl=<출처>/__at/v1)                        public
                                차례: 찾은 콕바(kokbar.toml)의 releases 중 LINK 있는 판(([serve] version 이 LINK 있으면 그 판, 아니면 가장 높은 판)
                                → Atelier 릴리스의 vendor/kokbar/<판>/kokbar.js → forge(또는 oss) kokbar/build/kokbar.js. 머리 X-Kokbar-Source · X-Kokbar-Version
@@ -26,6 +28,7 @@ import json
 import os
 import re
 import sys
+import time
 from importlib import util as import_util
 from pathlib import Path
 from urllib.parse import quote, unquote
@@ -33,12 +36,13 @@ from urllib.parse import quote, unquote
 from devhub import config as config_mod
 from devhub import link as core_link
 from devhub.http import HttpError, Response, json_response
-from devhub.store import Conflict, OPEN_STATUSES, new_id, parse_ts
+from devhub.store import Conflict, OPEN_STATUSES, StoreError, new_id, parse_ts
 
 PREFIX = '/__at/v1'
 CID_RE = re.compile(r'[A-Za-z0-9_-]{8,64}')
 N_RE = re.compile(r'[A-Za-z0-9]{1,40}')
 END = {'ask.done': '완료', 'ask.cancelled': '취소'}
+TRACE_MAX_BODY = 64 * 1024
 
 
 def _hub_kokbar():
@@ -55,6 +59,12 @@ def _hub_kokbar():
 
 
 HERE = Path(__file__).resolve().parent
+trace_mod = sys.modules.get('atelier_trace')
+if trace_mod is None:
+    _spec = import_util.spec_from_file_location('atelier_trace', HERE / 'trace.py')
+    trace_mod = import_util.module_from_spec(_spec)
+    sys.modules['atelier_trace'] = trace_mod
+    _spec.loader.exec_module(trace_mod)
 VER_RE = re.compile(r'\d+\.\d+\.\d+')
 
 
@@ -104,7 +114,7 @@ class V1:
     # ── ping ───────────────────────────────────────────
     def ping(self, req):
         d = {'ok': True, 'tool': 'atelier', 'kokbar_compat': 1, 'v': 1, 'project': self.cfg.project, 'server': core_link.atelier_version(),
-             'link': core_link.LINK, 'caps': ['ask', 'history', 'notes', 'events'], 'activity': False}
+             'link': core_link.LINK, 'caps': ['ask', 'history', 'notes', 'events'] + (['trace'] if self.at.trace.enabled else []), 'activity': False}
         n = req.query.get('n') or ''
         if N_RE.fullmatch(n):
             d['n'] = n
@@ -124,31 +134,112 @@ class V1:
     def link_status(self, req):
         lk = self.link
         if not lk:
-            return json_response({'ok': True, 'kokbar': {'state': 'off'}, 'queue': 0})
-        return json_response(lk.status())
+            return json_response({'ok': True, 'kokbar': {'state': 'off'}, 'queue': 0, 'trace_url': self.at.trace_url()})
+        return json_response(dict(lk.status(), trace_url=self.at.trace_url()))
 
     # ── 문의 ───────────────────────────────────────────
+    def _origin_gate(self, req):
+        """http.py 가 auth='origin' 에 하는 검사와 같다 — 거절도 진단 기록(ask.reject why origin)에 남기려고 이 안에서 한다."""
+        origin = req.headers.get('Origin')
+        ok = bool(origin) and origin in self.app.origins
+        same = req.headers.get('Sec-Fetch-Site') == 'same-origin'
+        if (origin and not ok) or not (ok or same):
+            raise HttpError(403, 'origin')
+
     def ask(self, req):
-        body = req.json()
-        if not isinstance(body.get('text', ''), str):
-            raise HttpError(400, 'empty')
+        t0 = time.monotonic()
+        tr, o = self.at.trace, trace_mod.origin_host(req.origin)
+
+        def ms():
+            return int((time.monotonic() - t0) * 1000)
+        try:
+            self._origin_gate(req)
+            body = req.json()
+            if not isinstance(body.get('text', ''), str):
+                raise HttpError(400, 'empty')
+        except HttpError as e:
+            tr.emit('ask.reject', ok=False, st=e.status, why=trace_mod.why_word(e.reason) or 'error', ms=ms(), o=o)
+            raise
         cid = body.get('cid') if isinstance(body.get('cid'), str) and CID_RE.fullmatch(body['cid']) else None
+        cid_bad = bool(body.get('cid')) and cid is None        # 쓸 수 없는 cid(8~64자 영숫자 _ - 가 아님)는 중복 방지가 안 된다 — 알린다 (P09)
         aid = ask_id_for(cid) if cid else new_id()
-        if cid and self.store.get_ask(aid):
-            return self._json({'ok': True, 'id': aid, 'dup': True})
+        old = self.store.get_ask(aid) if cid else None
+        if old:
+            return self._dup(aid, cid, old, body, tr, ms, o)
         orig = str(body.get('text') or '').strip()
         row = self.kb.intake(body)
         row.update(id=aid, source='atelier', board=self.board)
         try:
             row, _ = self.store.create_ask(row, actor='atelier')
         except Conflict:
-            return self._json({'ok': True, 'id': aid, 'dup': True})
+            return self._dup(aid, cid, self.store.get_ask(aid) or row, body, tr, ms, o)
         lk = self.link
+        ack = {'ok': True, 'id': aid}
+        if cid_bad:
+            ack['cid_ignored'] = True
         if lk:
-            lk.queue_ask(aid, orig, url=row.get('url') or '', kind=str(body.get('kind') or '') if body.get('kind') else '',
-                         images=[im['path'] for im in row.get('images') or []], card=row.get('card_id'))
+            try:
+                lk.queue_ask(aid, orig, url=row.get('url') or '', kind=str(body.get('kind') or '') if body.get('kind') else '',
+                             images=[im['path'] for im in row.get('images') or []], card=row.get('card_id'))
+            except StoreError:
+                # 문의는 저장됐지만 대기열에 못 넣었다 — 성공이라고 하지 않는다. 같은 cid 로 다시 보내면 _dup 이 대기열을 채운다 (A01)
+                self.app.bus.notify()
+                tr.emit('ask.recv', id=aid, cid=cid, ok=False, st=503, why='queue-fail', ms=ms(), o=o)
+                raise HttpError(503, 'queue')
+            ack.update(self._link_ack())
         self.app.bus.notify()
-        return self._json({'ok': True, 'id': aid})
+        tr.emit('ask.recv', id=aid, cid=cid, ok=True, st=200, why='cid-ignored' if cid_bad else None, ms=ms(), o=o)
+        return self._json(ack)
+
+    def _link_ack(self):
+        """답에 「콕바로 가는 중인지」 — 막혔으면 이유 한 낱말 (A07). 글 · 경로는 안 싣는다."""
+        lk = self.link
+        if not lk or not lk.enabled:
+            return {'link': 'off'}
+        k = lk.kb
+        out = {'link': 'queued'}
+        if k.get('state') != 'up':
+            out['link_why'] = str(k.get('state') or 'down') + (('-' + str(k.get('why')).split(' ')[0].rstrip(':')) if k.get('why') else '')
+        return out
+
+    def _dup(self, aid, cid, old, body, tr, ms, o):
+        """같은 cid 가 또 왔다. 대기열 줄도 짝도 없으면(처음에 대기열 쓰기가 실패했다) 이번에 채운다 (A01)."""
+        lk = self.link
+        why = None
+        ack = {'ok': True, 'id': aid, 'dup': True}
+        if lk and lk.enabled:
+            try:
+                have = self.store.outbox_get('ask-' + aid) or self.store.ask_link(self.board, atelier=aid)
+                if not have:
+                    lk.queue_ask(aid, str(body.get('text') or '').strip(), url=old.get('url') or '',
+                                 kind=str(body.get('kind') or '') if body.get('kind') else '',
+                                 images=[im['path'] for im in old.get('images') or [] if isinstance(im, dict) and im.get('path')],
+                                 card=old.get('card_id'))
+                    why = 'requeued'
+            except StoreError:
+                tr.emit('ask.recv', id=aid, cid=cid, ok=False, st=503, why='queue-fail', ms=ms(), o=o)
+                raise HttpError(503, 'queue')
+            ack.update(self._link_ack())
+        elif lk:
+            ack.update(self._link_ack())
+        tr.emit('ask.dup', id=aid, cid=cid, ok=True, st=200, why=why, ms=ms(), o=o)
+        return self._json(ack)
+
+    def post_trace(self, req):
+        """막대가 보낸 진단 사건 — 허용 목록 칸만 남긴다."""
+        self.at.trace_gate()
+        try:
+            n = int(req.headers.get('Content-Length') or 0)
+        except ValueError:
+            raise HttpError(400, 'length')
+        if n > TRACE_MAX_BODY:
+            raise HttpError(413, 'too-large')
+        body = req.json()
+        try:
+            saved, bad = self.at.trace.ingest(body, self.cfg.project, origin=req.origin)
+        except trace_mod.BodyError as e:
+            raise HttpError(e.code, e.reason)
+        return self._json({'ok': True, 'saved': saved, 'bad': bad})
 
     def _pairs(self):
         out = {}
@@ -334,7 +425,8 @@ class V1:
 def register(app, at):
     v = V1(at)
     app.route('GET', PREFIX + '/ping', v.ping, auth='public')
-    app.route('POST', PREFIX + '/ask', v.ask, auth='origin')
+    app.route('POST', PREFIX + '/ask', v.ask, auth='public')            # 출처 검사는 v.ask 안에서 (거절도 trace 에)
+    app.route('POST', PREFIX + '/trace', v.post_trace, auth='origin')
     app.route('GET', PREFIX + '/history', v.history, auth='origin_or_token')
     app.route('GET', PREFIX + '/notes', v.notes, auth='origin_or_token')
     app.route('GET', PREFIX + '/events', v.events, auth='origin_or_token')
@@ -343,7 +435,7 @@ def register(app, at):
     app.route('GET', '/__at/shot/{ask}/{n}', v.shot, auth='origin_or_token')
     app.route('GET', '/__at/kokbar.js', v.kokbar_js, auth='public')
     app.route('GET', '/__at/kokbar/ask/{id}', v.kokbar_ask, auth='origin_or_token')
-    for c in ('ask', 'history', 'notes', 'link'):
+    for c in ('ask', 'history', 'notes', 'link') + (('trace',) if at.trace.enabled else ()):
         if c not in app.caps:
             app.caps.append(c)
     return v

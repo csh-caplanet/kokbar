@@ -107,7 +107,7 @@ class GoldenContinuous(unittest.TestCase):
             j1, j2 = S.jbody(r1[2]), S.jbody(r2[2])
             self.assertEqual(j2.pop('server'), __version__)
             self.assertIs(j2.pop('activity'), True)   # 활동 기록 (1.0.43) — 새로 더한 칸
-            self.assertEqual(j2.pop('caps'), ['ask', 'history', 'notes', 'events', 'activity', 'inbox', 'cards'])   # 연동 (link 1) — 덧붙인 칸
+            self.assertEqual(j2.pop('caps'), ['ask', 'history', 'notes', 'events', 'activity', 'inbox', 'cards', 'trace'])   # 연동 (link 1) — 덧붙인 칸
             self.assertIs(j2.pop('atelier'), False)
             self.assertRegex(j2.pop('nonce'), r'^[0-9a-f]{16}$')   # 실행 파일과 같은 nonce (link 1, W8 c-6)
             self.assertEqual(j1, j2)

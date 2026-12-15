@@ -22,10 +22,13 @@ say · wait · claim · done · watch 는 HTTP 로 허브에 묻고, 허브가 �
 설정 찾기: --config → DEVTOOLS_CONFIG → 위로 .devtools/config.toml → 기본값.
 """
 import argparse
+import datetime
+import fnmatch
 import json
 import os
 import re
 import socket
+import subprocess
 import sys
 import time
 import urllib.error
@@ -107,7 +110,7 @@ def parse_duration(s, default):
 
 
 # ── 명령 ────────────────────────────────────────────────
-CONFIG_TEMPLATE = '''# devhub 설정 — kb init 이 만들었다. 설명: {forge}/CLAUDE.md
+CONFIG_TEMPLATE = '''# devhub 설정 — kb init 이 만들었다. 키 설명: forge 의 atelier/README.md
 # 경로 값은 이 .devtools/ 폴더 기준이다.
 project = "{project}"
 port    = {port}
@@ -141,24 +144,166 @@ watch_max_minutes = 28
 '''
 
 
+GITIGNORE_NEED = ('data/', 'token', '__pycache__/')
+GITIGNORE_HEAD = '# 기록 · 토큰은 저장소에 올리지 않는다 (config.toml 만 올려도 된다)\n'
+
+
+def _gi_pattern(line):
+    """.gitignore 한 줄 → (부정인가, 패턴) — 앞 슬래시 · 뒤 슬래시를 뗀 비교용. 주석 · 빈 줄은 (False, '')"""
+    t = line.strip()
+    if not t or t.startswith('#'):
+        return False, ''
+    neg = t.startswith('!')
+    return neg, (t[1:] if neg else t).strip().lstrip('/').rstrip('/')
+
+
+def _gi_probe(name):
+    """need 줄 하나가 막아야 하는 경로 하나 — git check-ignore 로 확인할 모의 경로"""
+    if name.endswith('/'):
+        return name + 'x'
+    return name.replace('*', 'x')
+
+
+def _git_check_ignored(base, rels):
+    """base 안의 상대 경로들을 실제 `git check-ignore` 로 본다 → 'skip-nogit' | 'skip-norepo' | 못 막힌 경로 목록."""
+    import subprocess
+    try:
+        r = subprocess.run(['git', '-C', str(base), 'rev-parse', '--is-inside-work-tree'], capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return 'skip-nogit'
+    if r.returncode != 0:
+        return 'skip-norepo'
+    bad = []
+    for rel in rels:
+        try:
+            c = subprocess.run(['git', '-C', str(base), 'check-ignore', '-q', '--', rel], capture_output=True, timeout=10).returncode
+        except (OSError, subprocess.SubprocessError):
+            return 'skip-nogit'
+        if c != 0:
+            bad.append(rel)
+    return bad
+
+
+def ensure_gitignore(gi, need=GITIGNORE_NEED, head=GITIGNORE_HEAD):
+    """gi 에 need 의 줄이 없으면 덧붙인다(있는 줄 · 순서는 그대로). 파일이 없으면 만든다. 덧붙인 줄 목록을 돌려준다 (P03).
+    need 줄이 있어도 그 뒤에 `!token` 같은 부정 줄이 있으면 효과가 없다 — 경고하고 맨 끝에 다시 쓴다. 끝으로 실제
+    `git check-ignore` 로 막혔는지 확인한다(git 이 없으면 건너뛰고 한 줄 적는다) (R03)."""
+    gi = Path(gi)
+    old = gi.read_text(encoding='utf-8') if gi.exists() else head
+    have = old.splitlines()
+    parsed = [_gi_pattern(ln) for ln in have]
+    add, shadow = [], []
+    for n in need:
+        key = n.rstrip('/')
+        pos = [i for i, (neg, p) in enumerate(parsed) if not neg and p == key]
+        neg = [i for i, (ng, p) in enumerate(parsed) if ng and p and (p == key or fnmatch.fnmatch(key, p))]
+        last_pos = pos[-1] if pos else -1
+        if neg and neg[-1] > last_pos:
+            shadow.append((n, have[neg[-1]].strip()))
+            add.append(n)
+        elif not pos:
+            add.append(n)
+    for n, ln in shadow:
+        print(f'경고: {gi} 의 `{ln}` 가 `{n}` 제외를 되돌린다 — 맨 끝에 `{n}` 을 다시 넣는다', file=sys.stderr)
+    if add:
+        if old and not old.endswith('\n'):
+            old += '\n'
+        gi.write_text(old + '\n'.join(add) + '\n', encoding='utf-8')
+    res = _git_check_ignored(gi.parent, [_gi_probe(n) for n in need])
+    if res == 'skip-nogit':
+        print('git 이 없어 저장소 제외 확인(git check-ignore)을 건너뛴다', file=sys.stderr)
+    elif isinstance(res, list) and res:
+        print(f'경고: {gi.parent} 의 {" · ".join(res)} 가 아직 저장소에 올라갈 수 있다 — 다른 .gitignore 규칙(예: 부정 줄)이 덮는다. git check-ignore -v 로 찾는다', file=sys.stderr)
+    return add
+
+
+# 콕바 수신기가 문의 폴더에 만드는 이름만 (2026-12-11 G1 — 코드에서 확인: records.py · receiver.py · activity.py · trace.py · drafts.py · say.py).
+# `*` 로 막지 않는다 — kokbar.toml 이 vendor 폴더와 같으면 <판>/kokbar.js 까지 무시돼 새 판이 스테이징에서 조용히 빠졌다.
+KOKBAR_NEED = ('asks/', 'asks.md', 'notes.jsonl', 'cids.json', 'cids.json.tmp-*', 'cids.json.bad-*', 'cids.lock/', 'reads.json', 'reads.hold.json', 'stars.json',
+               'labels.json', 'events.jsonl', 'card-links.json', 'receiver.log', '.run/', 'trace/', 'activity/', 'drafts/', 'usage/')
+KOKBAR_GI_HEAD = '# 콕바 문의 · 사진 · 실행 기록은 저장소에 올리지 않는다 (kokbar.toml · 받은 판 폴더(vendor)는 올려도 된다)\n'
+KOKBAR_GI_OLD_HEAD = '# 콕바 문의 · 사진 · 실행 기록은 저장소에 올리지 않는다 (kokbar.toml 만 올려도 된다)'
+
+
+KOKBAR_GI_OLD_LINES = ('*', '!.gitignore', '!kokbar.toml')       # 예전 생성 판이 쓴 줄 (머리 주석 다음)
+
+
+def _migrate_old_kokbar_gi(gi):
+    """옛 `*` 판 .gitignore → 파일을 지우지 않는다. 머리 주석과 예전 생성 줄(`*` · `!.gitignore` · `!kokbar.toml`)만 빼고, 그 밖의 줄은
+    (사용자가 더한 `private/` 같은 것) 그대로 둔다. 생성 구역은 새 머리 주석(KOKBAR_GI_HEAD)으로 구분한다 (N03)."""
+    lines = gi.read_text(encoding='utf-8').splitlines()
+    keep = []
+    for i, ln in enumerate(lines):
+        if i == 0 and ln.startswith(KOKBAR_GI_OLD_HEAD):
+            continue
+        if ln.strip() in KOKBAR_GI_OLD_LINES:
+            continue
+        keep.append(ln)
+    while keep and not keep[0].strip():
+        keep.pop(0)
+    while keep and not keep[-1].strip():
+        keep.pop()
+    body = ('\n'.join(keep) + '\n\n' if keep else '') + KOKBAR_GI_HEAD      # 사용자 줄 먼저, 그 뒤가 생성 구역(머리 주석 아래로 필요한 줄이 붙는다)
+    gi.write_text(body, encoding='utf-8')
+
+
+def kokbar_dir_gitignore(cfg):
+    """kb up 이 만드는 콕바 문의 폴더(kq/ 등)가 프로젝트 안쪽이면 그 안에 .gitignore 를 두거나 모자란 줄을 보완한다. 바꾼 경로 또는 None (P03 · R03 · G1)."""
+    try:
+        k = config_mod.find_kokbar(cfg) or {}
+    except Exception:   # noqa: BLE001
+        return None
+    kd = k.get('dir') if k.get('toml') else None      # kb up 이 직접 만드는 폴더만 (문의 폴더를 바로 준 경우는 읽기만)
+    if not kd:
+        return None
+    root = Path(cfg.root).resolve()
+    kd = Path(kd).resolve()
+    if kd == root or root not in kd.parents:
+        return None
+    kd.mkdir(parents=True, exist_ok=True)
+    gi = kd / '.gitignore'
+    if gi.exists() and gi.read_text(encoding='utf-8').startswith(KOKBAR_GI_OLD_HEAD):
+        _migrate_old_kokbar_gi(gi)                     # 우리가 예전에 쓴 `*` 판 — 생성 줄만 새 것으로 바꾸고 사용자가 더한 줄은 둔다 (G1 · N03)
+    added = ensure_gitignore(gi, need=KOKBAR_NEED, head=KOKBAR_GI_HEAD)
+    return gi if added else None
+
+
 def cmd_init(a):
     root = Path(a.dir or os.getcwd()).resolve()
     d = root / '.devtools'
     project = a.project or re.sub(r'[^a-z0-9_-]+', '-', root.name.lower()).strip('-') or 'app'
     port = a.port or 8790
     cfgp = d / 'config.toml'
+    # 파일을 만들기 전에 값부터 본다 — 잘못된 포트 · 출처로 반쯤 만든 폴더를 남기지 않는다 (P05)
+    if not isinstance(port, int) or not 1 <= port <= 65535:
+        print(f'포트 {port!r} 는 쓸 수 없다 — 1~65535 사이 숫자로 (예: kb init --port 8790)', file=sys.stderr)
+        return EXIT_ERR
+    for o in a.origin or []:
+        pu = urllib.parse.urlparse(o)
+        if pu.scheme not in ('http', 'https') or not pu.hostname:
+            print(f'--origin {o!r} 는 주소 모양이 아니다 — http://localhost:3000 처럼 스킴 · 호스트 · 포트 그대로', file=sys.stderr)
+            return EXIT_ERR
+    d.mkdir(parents=True, exist_ok=True)
     (d / 'data').mkdir(parents=True, exist_ok=True)
     if cfgp.exists() and not a.force:
         print(f'있다 — 그대로 둔다: {cfgp} (덮으려면 --force)')
     else:
         origins = ', '.join(json.dumps(o.rstrip('/')) for o in (a.origin or []))
-        cfgp.write_text(CONFIG_TEMPLATE.format(project=project, port=port, origins=origins, forge=config_mod.FORGE_ROOT), encoding='utf-8')
+        cfgp.write_text(CONFIG_TEMPLATE.format(project=project, port=port, origins=origins), encoding='utf-8')
         print(f'만듦: {cfgp}')
     gi = d / '.gitignore'
-    if not gi.exists():
-        gi.write_text('# 기록 · 토큰은 저장소에 올리지 않는다 (config.toml 만 올려도 된다)\ndata/\ntoken\n', encoding='utf-8')
-        print(f'만듦: {gi}')
-    cfg = config_mod.load(explicit=cfgp)
+    existed = gi.exists()
+    added = ensure_gitignore(gi)
+    if added:
+        print(('덧붙임: ' if existed else '만듦: ') + f'{gi} ({" · ".join(added)})')
+    try:
+        cfg = config_mod.load(explicit=cfgp)
+    except config_mod.ConfigError as e:
+        print(f'설정이 맞지 않는다 — {e}\n  고칠 곳: {cfgp}', file=sys.stderr)
+        return EXIT_ERR
+    made = kokbar_dir_gitignore(cfg)
+    if made:
+        print(f'만듦: {made} (콕바 문의 폴더는 저장소에 올리지 않는다)')
     from .http import ensure_token
     ensure_token(cfg)
     print(f'토큰: {cfg.token_path} (0600)')
@@ -178,6 +323,9 @@ def cmd_serve(a, cfg):
     except PortBusy as e:
         err(str(e))
         return EXIT_PORT
+    except RuntimeError as e:      # 라우트 모듈 없음 · proxy 가 이 컴퓨터 주소가 아님 등 — 설정 문제를 한 줄로 (P05)
+        err(f'허브를 켜지 못했다 — {e}')
+        return EXIT_ERR
     hub.serve_forever()
     return EXIT_OK
 
@@ -234,6 +382,55 @@ def _board(cfg, b=None):
     return b or cfg.section('atelier').get('board') or None
 
 
+def _trace_cli(cfg, ev, aid, why, src='say'):
+    """kb say · done 이 남긴 사건을 진단 기록에 (허브가 꺼져 있어도 된다). 글은 싣지 않는다. 못 써도 명령은 계속."""
+    try:
+        s = cfg.section('atelier')
+        if s.get('trace') is False:
+            return
+        _atelier('trace').Trace(cfg.data_dir, enabled=True, keep=s.get('trace_keep')).emit(ev, src=src, id=aid, ok=True, why=why)
+    except Exception:   # noqa: BLE001 — 진단 기록이 명령을 막지 않는다
+        pass
+
+
+def _usage_cli_say(cfg, ask):
+    """kb say 가 끝난 뒤 — say 이력 한 줄만 남긴다(수집은 하지 않는다 — 수신기 · 화면 · kb usage 가 호출 시각으로 붙인다). 실패해도 조용히"""
+    try:
+        if cfg.section('atelier').get('usage') is False:
+            return
+        from . import usage_load
+        mod, _ = usage_load.load()
+        if mod is None or mod.off_env():
+            return
+        ms = 0
+        if ask:
+            try:
+                row = open_store(cfg).get_ask(ask)
+                ms = int(datetime.datetime.fromisoformat(str(row['created_at']).replace('Z', '+00:00')).timestamp() * 1000)
+            except Exception:   # noqa: BLE001 — 문의 시각을 모르면 이 세션의 지난 say 이후로
+                ms = 0
+        mod.note_say(str(cfg.data_dir), ask or '', ms)
+    except Exception:   # noqa: BLE001 — 기록이 say 를 막지 않는다
+        pass
+
+
+def cmd_usage(a, cfg):
+    """토큰 · 계정 기록 보기 — 허브 없이 대화 기록을 바로 읽는다"""
+    from . import usage_load
+    mod, _ = usage_load.load()
+    if mod is None:
+        err('토큰 · 계정 기록: 꺼짐 — 콕바 usage.py 를 찾지 못했다 (DEVTOOLS_USAGE_PY 로 경로를 줄 수 있다)')
+        return EXIT_OK
+    on = not (mod.off_env() or cfg.section('atelier').get('usage') is False)
+    keep = int(cfg.section('atelier').get('usage_keep') or 0) or mod.KEEP_DEFAULT
+    base, root = str(cfg.data_dir), str(cfg.root)
+    if on and not a.no_collect:
+        mod.collect(base, root, budget=mod.CLI_BUDGET, wait=mod.LOCK_WAIT, keep=keep)
+    d = mod.data(base, project=cfg.project or '', on=on, day=a.day or '', days_n=a.days or 0)
+    print(json.dumps(d, ensure_ascii=False) if a.json else mod.render_text(d))
+    return EXIT_OK
+
+
 def cmd_say(a, cfg):
     text = ' '.join(a.text).strip()
     body = {'text': text, 'ask': a.ask, 'card': a.card, 'state': a.state, 'kind': a.kind, 'as': a.as_,
@@ -267,9 +464,43 @@ def cmd_say(a, cfg):
         except Conflict as x:
             err(f'{x} — 상태를 남기지 않았다')
             return EXIT_NOTFOUND
+    _usage_cli_say(cfg, a.ask)
+    if a.ask:
+        _trace_cli(cfg, 'note.say', a.ask, {'진행': 'progress', '완료': 'done', '질문': 'question'}.get(a.kind, 'answer'), src='say')
+        if a.kind == '완료':
+            _trace_cli(cfg, 'ask.done', a.ask, 'say')
     print(f'남김 {a.kind}' + (f' · 문의 {a.ask}' if a.ask else '') + (f' · 카드 {out.get("card") or a.card}→{a.state}' if (out.get('card') or a.card) and a.state else '')
           + f' · seq {",".join(str(s) for s in out.get("seqs", []) if s)}')
     return EXIT_OK
+
+
+def cmd_trace(a, cfg):
+    """진단 기록 보기 — 허브 없이 파일을 바로 읽는다."""
+    tr = _atelier('trace')
+    kdir, mismatch = None, ''
+    if a.with_kokbar:
+        k = config_mod.find_kokbar(cfg)
+        kdir = k.get('dir')
+        run = _kokbar_run(k) if kdir else None
+        want = cfg.project or ''
+        for label, got in (('kokbar.toml', k.get('project')), ('실행 파일', (run or {}).get('project'))):
+            if label == '실행 파일' and run is None:
+                continue                                    # 꺼져 있으면 실행 파일이 없다 — toml 만 본다
+            if kdir and got != want and (got or want):      # 짝(같은 프로젝트)이 아닌 콕바 기록은 섞지 않는다 (P07)
+                mismatch = f'{label} 의 프로젝트 {got or "-"!r} 가 이 프로젝트 {want or "-"!r} 와 다르다'
+                break
+        if mismatch:
+            kdir = None
+    d = tr.data(cfg.data_dir, day=a.day or '', id=a.id or '', errors=a.errors, page=a.page, with_kokbar=kdir, want_kokbar=bool(a.with_kokbar))
+    if mismatch:
+        d['kokbar']['why'] = 'mismatch'
+        d['merge_why'] = 'mismatch'
+        err(f'콕바 기록을 합치지 않는다 — {mismatch}')
+    if a.json:
+        print(json.dumps(d, ensure_ascii=False))
+    else:
+        print(tr.report(d))
+    return EXIT_ERR if d.get('read') == 'unreadable' else EXIT_OK
 
 
 def cmd_claim(a, cfg):
@@ -316,6 +547,7 @@ def cmd_done(a, cfg):
     if code != 200:
         err(f'못 끝냈다 ({code})')
         return EXIT_ERR
+    _trace_cli(cfg, 'ask.done', a.id, 'done', src='say')
     print(f'끝냄 {a.id}' + (f' · 결과: {result[:80]}' if result else ''))
     return EXIT_OK
 
@@ -717,6 +949,9 @@ def cmd_up(a, cfg):
             err(f'콕바 포트 {kb["port"]} 에 다른 것이 있다 ({kb["mismatch"]}) — 켜지 않는다')
             kb = {'error': True}
         elif not kb:
+            made = kokbar_dir_gitignore(cfg)
+            if made:
+                err(f'만듦: {made} (콕바 문의 폴더는 저장소에 올리지 않는다)')
             cmd = [config_mod.FORGE_ROOT / 'kokbar' / 'bin' / 'kokbar', 'serve']
             data_toml = config_mod._kokbar_toml_raw(k['toml'])
             if not (data_toml.get('serve') or {}).get('mode') and not data_toml.get('mode'):
@@ -796,6 +1031,35 @@ def _stop_pid(pid, wait=5.0):
     return gone()
 
 
+def _kokbar_not_mine(k, run, cfg):
+    """kb down 이 이 콕바를 꺼도 되나 — 안 되면 이유 한 줄, 되면 ''. 같은 kokbar.toml 을 위로 올라가며 찾는 다른 프로젝트의 콕바를
+    끄지 않으려고: 프로젝트 이름(toml · 실행 파일) · ping nonce · pid 의 프로세스 이름을 본다 (P02)."""
+    want = cfg.project or ''
+    for label, got in (('kokbar.toml', k.get('project')), ('실행 파일', (run or {}).get('project'))):
+        if got and want and got != want:
+            return f'{label} 의 프로젝트 {got!r} 가 이 프로젝트 {want!r} 와 다르다 (다른 프로젝트의 콕바)'
+        if got and not want:
+            return f'{label} 의 프로젝트 {got!r} 인데 이 프로젝트는 이름이 없다'
+    if run and run.get('pid'):
+        port = run.get('port')
+        d = _get_json(f'http://127.0.0.1:{int(port)}/ping') if port else None
+        if d:
+            if d.get('tool') != 'kokbar' or d.get('role') == 'atelier-hub':
+                return f'실행 파일의 포트 {port} 에 콕바가 아닌 것({d.get("tool")})이 있다'
+            if run.get('nonce') and d.get('nonce') and d['nonce'] != run['nonce']:
+                return f'실행 파일의 nonce 가 지금 포트 {port} 의 것과 다르다 (오래된 실행 파일)'
+            if d.get('project') and want and d['project'] != want:
+                return f'포트 {port} 의 콕바 프로젝트 {d["project"]!r} 가 다르다'
+            # ping 이 맞아도 그 pid 가 이 수신기라는 증거가 따로 있어야 한다 — 실행 파일의 nonce 가 ping 의 nonce 와 같거나,
+            # 아니면 pid 의 명령줄이 콕바. 둘 다 아니면 pid 가 다른 프로세스로 재사용된 것일 수 있다 (R02)
+            same_nonce = bool(run.get('nonce')) and d.get('nonce') == run.get('nonce')
+            if not same_nonce and 'kokbar' not in _proc_cmd(run['pid']):
+                return f'실행 파일의 pid {run["pid"]} 가 이 수신기라는 증거가 없다 (nonce 없음 · 명령줄이 콕바가 아님 — pid 재사용일 수 있다)'
+        elif 'kokbar' not in _proc_cmd(run['pid']):
+            return f'실행 파일의 pid {run["pid"]} 가 콕바가 아니다 (pid 가 다른 프로세스로 재사용됐을 수 있다)'
+    return ''
+
+
 def cmd_down(a, cfg):
     from . import link
     k = config_mod.find_kokbar(cfg)
@@ -828,6 +1092,14 @@ def cmd_down(a, cfg):
         run = _kokbar_run(k)
         pid = (run or {}).get('pid')
         how = '실행 파일'
+        why_not = _kokbar_not_mine(k, run, cfg)
+        if why_not:      # 다른 프로젝트의 콕바이거나 pid 가 다른 프로세스 — 끄지 않는다 (P02)
+            lines.append(f'콕바     {why_not} — 끄지 않는다')
+            up.pop('kokbar', None)
+            _write_up(up_p, up)
+            for ln in lines:
+                print(ln)
+            return EXIT_ERR if bad else EXIT_OK
         if not pid:
             rec = up.get('kokbar') or {}
             if rec.get('pid') and link.pid_alive(rec['pid']) and 'kokbar' in _proc_cmd(rec['pid']):
@@ -894,6 +1166,61 @@ def cmd_migrate(a, cfg):
     return EXIT_OK
 
 
+def gitignore_report(cfg):
+    """doctor 용 — token · data · 콕바 문의 폴더가 git 에 올라가지 않는지 `git check-ignore` 로 본다. [(ok, 메시지)] (P03)."""
+    import subprocess
+    root = Path(cfg.root).resolve()
+    try:
+        r = subprocess.run(['git', '-C', str(root), 'rev-parse', '--is-inside-work-tree'], capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return [(True, 'git 이 없다 — 저장소 제외 점검을 건너뜀')]
+    if r.returncode != 0:
+        return [(True, f'{root} 는 git 저장소가 아니다 — 저장소 제외 점검을 건너뜀')]
+    probes = [('token', Path(cfg.token_path)), ('data/', Path(cfg.data_dir) / 'hub.db')]
+    try:
+        k = config_mod.find_kokbar(cfg) or {}
+    except Exception:   # noqa: BLE001
+        k = {}
+    kd = Path(k['dir']).resolve() if k.get('toml') and k.get('dir') else None
+    if kd and kd != root and root in kd.parents:
+        probes.append((f'콕바 문의 폴더 {kd.name}/', kd / 'asks.md'))
+    out = []
+    for name, path in probes:
+        try:
+            c = subprocess.run(['git', '-C', str(root), 'check-ignore', '-q', str(path)], capture_output=True, timeout=10).returncode
+        except (OSError, subprocess.SubprocessError):
+            c = 2
+        out.append((c == 0, f'git 제외 {name}' + ('' if c == 0 else f' — 저장소에 올라갈 수 있다. .gitignore 에 넣는다 (kb init 이 덧붙인다)')))
+    return out
+
+
+def nogo_rules_problem(cfg):
+    """nogo 규칙을 허브 없이 읽어 본다 — 문제 설명 한 줄, 없으면 ''. (P01) 파일이 없거나 JSON 이 깨졌거나 맞출 수 없는 정규식이 있으면."""
+    import re
+    v = cfg.section('atelier').get('nogo')
+    if not v:
+        return ''
+    if isinstance(v, list):
+        pats = [str(x) for x in v]
+    else:
+        p = cfg.resolve(v)
+        try:
+            d = json.loads(p.read_text(encoding='utf-8'))
+            pats = d.get('nogo') if isinstance(d, dict) else d
+            if not isinstance(pats, list) or not all(isinstance(x, str) for x in pats):
+                return f'파일 모양이 틀리다({p}: 목록 또는 {{"nogo": [문자열…]}} 만) — 프록시가 모든 요청을 403 으로 닫는다'
+        except FileNotFoundError:
+            return f'파일이 없다({p}) — 프록시가 모든 요청을 403 으로 닫는다'
+        except (OSError, ValueError, TypeError, AttributeError) as e:
+            return f'파일을 못 읽었다({p}: {type(e).__name__}) — 프록시가 모든 요청을 403 으로 닫는다'
+    for r in pats:
+        try:
+            re.compile(r, re.IGNORECASE)
+        except (re.error, RecursionError, OverflowError) as e:
+            return f'정규식 {r!r} 을 맞출 수 없다({e}) — 프록시가 모든 요청을 403 으로 닫는다'
+    return ''
+
+
 def cmd_doctor(a, cfg):
     bad = 0
 
@@ -951,6 +1278,20 @@ def cmd_doctor(a, cfg):
     src = cfg.section('atelier').get('source') if cfg.section('atelier').get('enabled') else None
     if src:
         line(cfg.resolve(src).is_file(), f'카드 원천 {cfg.resolve(src)}')
+    ng = cfg.section('atelier').get('nogo') if cfg.section('atelier').get('enabled') else None
+    if ng and isinstance(ng, str):
+        ngp = cfg.resolve(ng)
+        line(ngp.is_file(), f'nogo 파일 {ngp}' + ('' if ngp.is_file() else ' — 없으면 막는 주소가 없다 (프록시가 그대로 지나간다)'))
+    if cfg.section('atelier').get('enabled') and cfg.section('atelier').get('nogo'):
+        why = nogo_rules_problem(cfg)
+        line(not why, 'nogo 규칙 ' + (why or '읽기 · 정규식 모두 통과'))
+    px = cfg.section('atelier').get('proxy') if cfg.section('atelier').get('enabled') else None
+    if px:
+        from urllib.parse import urlparse
+        host = (urlparse(str(px)).hostname or '')
+        line(host in ('localhost', '127.0.0.1', '::1'), f'proxy {px}' + ('' if host in ('localhost', '127.0.0.1', '::1') else ' — 이 컴퓨터 주소만 받는다(허브가 켜지지 않는다)'))
+    for gi_line in gitignore_report(cfg):
+        line(*gi_line)
     dist = root / 'kokbar' / 'hub' / 'dist' / 'kokbar.js'
     if 'kokbar' in cfg.modules:
         srcs = list((root / 'kokbar' / 'hub' / 'src').glob('*.js')) + [root / 'kokbar' / 'kinds.json']
@@ -985,6 +1326,19 @@ def build_parser():
     s.add_argument('--timeout', type=float, default=15, help='READY 를 기다릴 초 (기본 15)')
 
     add('down', 'kb up 으로 켠 것 끄기 (실행 파일의 pid 만)')
+
+    s = add('usage', '토큰 · 계정 기록 보기 (대화 기록을 읽는다, 허브 없이도)')
+    s.add_argument('--day', help='YYYY-MM-DD (기본 오늘까지)')
+    s.add_argument('--days', type=int, default=0, help='오늘까지 며칠 (기본 7)')
+    s.add_argument('--no-collect', action='store_true', help='새로 읽지 않고 쌓인 기록만')
+    s.add_argument('--json', action='store_true')
+    s = add('trace', '진단 기록 보기 (허브 없이도)')
+    s.add_argument('--day', help='YYYY-MM-DD (기본 오늘)')
+    s.add_argument('--id', help='문의 · 카드 id 하나만')
+    s.add_argument('--errors', action='store_true', help='실패 · 오류만')
+    s.add_argument('--page', type=int, default=1)
+    s.add_argument('--with', dest='with_kokbar', action='store_true', help='콕바 쪽 기록도 같이')
+    s.add_argument('--json', action='store_true')
 
     as_default = os.environ.get('KB_AS', 'claude')
     s = add('card', '카드 — from-ask <콕바 문의 id>')
@@ -1089,7 +1443,7 @@ def build_parser():
 
 
 COMMANDS = {
-    'serve': cmd_serve, 'up': cmd_up, 'down': cmd_down, 'card': cmd_card, 'watch': cmd_watch, 'wait': cmd_wait, 'say': cmd_say, 'claim': cmd_claim, 'done': cmd_done,
+    'serve': cmd_serve, 'trace': cmd_trace, 'usage': cmd_usage, 'up': cmd_up, 'down': cmd_down, 'card': cmd_card, 'watch': cmd_watch, 'wait': cmd_wait, 'say': cmd_say, 'claim': cmd_claim, 'done': cmd_done,
     'import': cmd_import, 'propose': cmd_propose, 'vote': cmd_vote,
     'work': cmd_work, 'test': cmd_test, 'test-paste': cmd_test_paste, 'ledger': cmd_ledger, 'export': cmd_export, 'stats': cmd_stats, 'doctor': cmd_doctor, 'migrate': cmd_migrate,
 }
@@ -1105,6 +1459,9 @@ def main(argv=None):
         err(f'설정 오류: {e}')
         return EXIT_ERR
     from .store import StoreError
+    if a.cmd in ('serve', 'up') and not cfg.path:     # 설정이 없는데 기본값으로 켜면 엉뚱한 폴더에 .devtools/data 가 생긴다 (P05)
+        err(f'설정 파일(.devtools/config.toml)을 못 찾았다 ({os.getcwd()} 와 위 폴더) — 먼저 `kb init` 을 하거나 --config 로 알려 준다')
+        return EXIT_ERR
     try:
         return COMMANDS[a.cmd](a, cfg)
     except StoreError as e:

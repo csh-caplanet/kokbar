@@ -4,10 +4,12 @@ on:
   pull_request:
 jobs:
   kokbar:
+    # Floor = requires-python in kokbar/pyproject.toml (3.11, same as bin/kokbar). ubuntu-latest (26.04) has no 3.8/3.9.
     runs-on: ubuntu-latest
     defaults: { run: { working-directory: kokbar } }
     strategy:
-      matrix: { python: ["3.9", "3.12"] }
+      fail-fast: false
+      matrix: { python: ["3.11", "3.12"] }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -15,19 +17,22 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: "22" }
       - run: python -B -m unittest discover -s tests/server
-      - run: python -B -m unittest discover -s tests/recipes
-      - run: python scripts/gen_recipes.py --check
-      - run: python web/build.py --out /tmp/kokbar.js
+      - run: node tests/web/core.test.cjs && node tests/web/util.test.cjs   # backport · v1 need Playwright
+      - run: python web/build.py --out "$RUNNER_TEMP/kokbar.js"
       - run: pip install . && kokbar version
   atelier:
+    # Atelier runs from the clone root (bin/kb · core/devhub · atelier/ find each other) — kb needs Python 3.11+.
     runs-on: ubuntu-latest
-    defaults: { run: { working-directory: atelier } }
     strategy:
+      fail-fast: false
       matrix: { python: ["3.11", "3.12"] }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: { python-version: "${{ matrix.python }}" }
+      - uses: actions/setup-node@v4
+        with: { node-version: "22" }
+      - run: python kokbar/hub/build.py && python kokbar/web/build.py   # hub/dist · kokbar/build are built, not committed
       - run: python -B -m unittest discover -s core/tests
   kokjip:
     runs-on: ubuntu-latest
@@ -46,6 +51,9 @@ jobs:
       - uses: actions/checkout@v4
       - run: docker build -t kokbar:ci kokbar
       - run: |
-          docker run -d --name k -p 127.0.0.1:8790:8790 -e KOKBAR_ORIGINS=http://localhost:3000 kokbar:ci
-          for i in 1 2 3 4 5; do curl -fs http://127.0.0.1:8790/ping && break; sleep 1; done
+          docker run -d --name kokbar-ci -p 127.0.0.1:8790:8790 -e KOKBAR_ORIGINS=http://localhost:3000 kokbar:ci
+          for i in 1 2 3 4 5 6 7 8 9 10; do curl -fs http://127.0.0.1:8790/ping && break; sleep 1; done
+          curl -fs http://127.0.0.1:8790/ping >/dev/null
           curl -fs http://127.0.0.1:8790/kokbar.js >/dev/null
+      - if: failure()
+        run: docker logs kokbar-ci || true

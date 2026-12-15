@@ -16,7 +16,7 @@ if str(CORE) not in sys.path:
 
 from devhub import link as core_link  # noqa: E402
 
-SERVER_FILES = ('routes.py', 'link.py', 'v1.py', 'ledger.py', 'vote.py')
+SERVER_FILES = ('routes.py', 'link.py', 'v1.py', 'ledger.py', 'vote.py', 'trace.py')
 IGNORE = shutil.ignore_patterns('__pycache__', '*.pyc', '.DS_Store')
 
 
@@ -52,11 +52,15 @@ class Sandbox:
         (a / 'web').mkdir(parents=True)
         (a / 'adapters').mkdir()
         shutil.copy2(FORGE / 'atelier' / 'release.sh', a / 'release.sh')
-        for n in ('atelier.html', 'favicon.svg', 'ledger.html'):
+        for n in ('atelier.html', 'favicon.svg', 'ledger.html', 'trace.html'):
             shutil.copy2(FORGE / 'atelier' / 'web' / n, a / 'web' / n)
         for n in SERVER_FILES:
             shutil.copy2(FORGE / 'atelier' / n, a / n)
         shutil.copy2(FORGE / 'atelier' / 'adapters' / 'example.py', a / 'adapters' / 'example.py')
+        ks = self.root / 'kokbar' / 'server' / 'kokbar_server'
+        ks.mkdir(parents=True)
+        for n in ('usage.py', 'usage.html'):   # Atelier 에는 usage 자기 사본이 없다 — release.sh 가 콕바 판을 담는다
+            shutil.copy2(FORGE / 'kokbar' / 'server' / 'kokbar_server' / n, ks / n)
         shutil.copytree(FORGE / 'core' / 'devhub', self.root / 'core' / 'devhub', ignore=IGNORE)
         (a / 'VERSION').write_text(atelier_version + '\n', encoding='utf-8')
         (a / 'CHANGELOG.md').write_text(
@@ -152,6 +156,13 @@ class ReleaseShTest(unittest.TestCase):
         self.assertTrue(lines[5].startswith('- 1.0.1 — 둘째'))
         # 옛 판은 그대로
         self.assertEqual((self.rel / '1.0.1' / 'atelier.html').read_text(encoding='utf-8'), 'old')
+
+    def test_usage_files_included(self):
+        r = self.sb.release('1.0.2', 'usage')
+        self.assertEqual(r.returncode, 0, r.stderr)
+        d = self.rel / '1.0.2'
+        for n in ('server/atelier/usage.py', 'server/atelier/usage.html', 'web/usage.html', 'server/core/devhub/usage_load.py'):
+            self.assertTrue((d / n).is_file(), n)
 
     def test_refuses_overwrite(self):
         self.assertEqual(self.sb.release('1.0.2').returncode, 0)

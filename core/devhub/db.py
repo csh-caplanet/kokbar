@@ -67,7 +67,10 @@ class SqliteStore(Common):
                 for stmt in _split_sql(SCHEMA.read_text(encoding='utf-8')):
                     c.execute(stmt)
                 row = c.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()
-                ver = int(row['value']) if row else 0
+                try:
+                    ver = int(row['value']) if row else 0
+                except (TypeError, ValueError):
+                    raise StoreError(f'DB 의 schema_version 값이 숫자가 아니다 ({row["value"]!r}) — hub.db 가 깨졌다. 백업에서 되돌리거나 data/ 를 옮겨 둔다')
                 if ver > SCHEMA_VERSION:
                     raise StoreError(f'DB 스키마({ver})가 이 코드({SCHEMA_VERSION})보다 새것이다 — 코드를 올린다')
                 while 0 < ver < SCHEMA_VERSION:
@@ -80,7 +83,16 @@ class SqliteStore(Common):
                 c.execute('ROLLBACK')
                 raise
         try:   # 한국어 검색(trigram). 없는 빌드면 LIKE 로 찾는다
-            c.execute("CREATE VIRTUAL TABLE IF NOT EXISTS asks_fts USING fts5(id UNINDEXED, text, result, tokenize='trigram')")
+            with self._wlock:   # 확인 · 만들기 · 채우기를 한 트랜잭션으로 — 실패하면 표도 남기지 않아 다음에 다시 채우고, 두 연결이 같이 열어도 한 번만 채운다 (A202)
+                c.execute('BEGIN IMMEDIATE')
+                try:
+                    if not c.execute("SELECT 1 FROM sqlite_master WHERE name='asks_fts'").fetchone():
+                        c.execute("CREATE VIRTUAL TABLE asks_fts USING fts5(id UNINDEXED, text, result, tokenize='trigram')")
+                        c.execute('INSERT INTO asks_fts(id, text, result) SELECT id, text, result FROM asks')
+                    c.execute('COMMIT')
+                except BaseException:
+                    c.execute('ROLLBACK')
+                    raise
             self.fts = True
         except sqlite3.Error:
             self.fts = False

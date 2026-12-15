@@ -20,6 +20,14 @@
   POST /__at/boards/{b}/ledger/items        {branch, n, title?, status?, commit?, url?, note?}  — 작업 넣기 · 고치기     origin · token
   POST /__at/boards/{b}/ledger/tests        {item, kind, result, at?, how?, evidence?, by?}   — 테스트 한 건         origin · token
   POST /__at/boards/{b}/ledger/paste        {branch, text, today?, save?, by?}  — 결과 글 해석 (save 면 저장)      origin · token
+  진단 기록 (2026-12-11) — atelier/trace.py 머리말
+  GET  /__at/trace                          진단 기록 화면 (콕바 trace.html 이 맞으면 그것, 아니면 web/trace.html)        public
+  GET  /__at/trace/data                     ?day&id&errors=1&page&n&with=kokbar → {day, days, summary, asks, items, total, page, page_count, kokbar}  origin · token
+  GET  /__at/usage                          토큰 · 계정 기록 화면 (콕바 usage.html — 수집 코드는 베끼지 않고 경로로 불러 쓴다)       public
+  GET  /__at/usage/data                     ?day&days → forge.usage 자료 {usage, totals, accts, by_day, asks, …}                  origin · token
+                                            설정 `[atelier] usage = false` 면 읽지 않는다 · 모듈이 없으면 usage=false(why=no-module) — 오류 없음. usage_keep = 보관 일수
+  POST /__at/v1/trace                       막대가 보낸 진단 사건 (v1.py)                                              origin
+                                            설정 `[atelier] trace = false` 면 쓰지도 받지도 않는다 (404). trace_keep = 보관 일수
   그 밖의 주소                               설정 `[atelier] proxy` 로 같은 출처 중계 (/__ 로 시작하는 주소는 빼고)
 
 카드 원천 `[atelier] source` (json): {"cards":[{id,…}], 나머지 칸…} · [{id,…}] · {id:{…}} 셋 다 받는다.
@@ -37,6 +45,7 @@
   - 다른 사이트에서 온 요청(Sec-Fetch-Site: cross-site · same-site)은 403. GET 밖의 메서드는 자기 출처(Origin)에서 온 것만.
   - X-Devtools-Token 은 대상에 넘기지 않는다.
 """
+import hashlib
 import hmac
 import http.client
 import json
@@ -48,8 +57,9 @@ import time
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
+from devhub import usage_load
 from devhub.http import HttpError, Response, json_response
-from devhub.store import CARD_STATES, to_local
+from devhub.store import CARD_STATES, Conflict, StoreError, to_local
 
 HERE = Path(__file__).resolve().parent
 WEB = HERE / 'web'
@@ -89,6 +99,7 @@ def _load_here(name, file):
     return mod
 
 
+trace_mod = _load_here('atelier_trace', 'trace.py')
 link_mod = _load_here('atelier_link', 'link.py')
 v1_mod = _load_here('atelier_v1', 'v1.py')
 
@@ -112,14 +123,21 @@ def register(app, cfg):
     app.route('POST', '/__at/boards/{b}/ledger/items', at.ledger_item, auth='origin_or_token')
     app.route('POST', '/__at/boards/{b}/ledger/tests', at.ledger_test, auth='origin_or_token')
     app.route('POST', '/__at/boards/{b}/ledger/paste', at.ledger_paste, auth='origin_or_token')
+    app.route('GET', '/__at/trace', at.trace_page, auth='public')
+    app.route('GET', '/__at/trace/data', at.trace_data, auth='origin_or_token')
+    app.route('GET', '/__at/usage', at.usage_page, auth='public')
+    app.route('GET', '/__at/usage/data', at.usage_data, auth='origin_or_token')
     if at.proxy:
         app.set_fallback(at.proxy_request)
     at.link = link_mod.Link(at)
     at.v1 = v1_mod.register(app, at)
     at.sync_source()
+    at.nogo()                                              # 파일이 처음부터 없으면 시작할 때 경고 (A13)
     at.start_watch()
     at.link.start()
     app.atelier = at
+    at.trace_serve_events()
+    at.usage_start()
     return at
 
 
@@ -137,8 +155,10 @@ def load_source(path):
         cards = [dict(v, id=k) for k, v in data.items()]
     else:
         raise ValueError('카드 목록을 못 찾았다 — {"cards":[{id,…}]} 또는 [{id,…}] 또는 {id: {…}}')
-    if not all(isinstance(c, dict) and str(c.get('id') or '').strip() for c in cards):
-        raise ValueError('id 가 없는 카드가 있다')
+    for i, c in enumerate(cards, 1):
+        if not (isinstance(c, dict) and str(c.get('id') or '').strip()):
+            t = str(c.get('title') or '')[:40] if isinstance(c, dict) else ''
+            raise ValueError(f'{i}번째 카드' + (f'(제목 {t})' if t else '') + ' 에 id 없음')
     return [dict(c, id=str(c['id'])) for c in cards], extra
 
 
@@ -200,6 +220,8 @@ def latest_votes(votes):
 
 # ── 라우트 본체 ───────────────────────────────────────────
 class Atelier:
+    NOGO_BLOCK_EVERY = 300                                 # nogo.block 을 묶어 남기는 간격(초)
+
     def __init__(self, app, cfg):
         self.app = app
         self.cfg = cfg
@@ -208,6 +230,8 @@ class Atelier:
         self.s = s
         self.board = str(s.get('board') or cfg.project or 'default')
         self.who = str(s.get('who') or 'me')[:40]          # 화면에서 사람이 한 일의 이름 · 장부 「직접」 종류 이름 (2026-12-04 C18, 기본 me)
+        self.trace = trace_mod.Trace(cfg.data_dir, enabled=s.get('trace', True) is not False, keep=s.get('trace_keep'),
+                                     version=_version())
         self._src_err = None                               # 원천을 못 읽은 이유 (data 의 ui.source 로 화면에)
         self.states = tuple(s.get('states') or CARD_STATES)
         self.source = cfg.resolve(s['source']) if s.get('source') else None
@@ -215,6 +239,17 @@ class Atelier:
         self._extra = {}
         self._lock = threading.Lock()
         self._nogo = ([], None)
+        self._nogo_st = None                               # nogo 파일 상태(ok · missing · kept-last · bad-json) — 바뀔 때만 경고
+        self._nogo_loaded = False
+        self._nogo_file_bad = ''
+        self._nogo_rx_bad = ''
+        self._block_n, self._block_t = 0, 0.0
+        self._src_warn = ''                                # 읽기는 됐지만 어긋난 것 (id 겹침 · 갑자기 빈 목록) — 화면에 경고로
+        self._src_retry = False                            # 원천 상태 알림 저장이 실패해 다시 할 것 (P04)
+        self._src_notify_warned = False
+        self._meta_pending = None                          # board.meta(카드 밖 칸) 알림이 실패해 다시 할 것
+        self._src_last = None                              # 화면에 알린 마지막 (오류, 경고)
+        self._cards_n = None                               # 마지막으로 읽은 카드 수
         self.repo = ledger_repo(cfg)
         self._git = (0.0, None, None)
         self.proxy = None
@@ -238,11 +273,15 @@ class Atelier:
             err = f'카드 원천이 없다: {self.source}'
             if self._src_err != err or force:               # 처음 켤 때도 한 번 (2026-12-04 C9), 그 뒤는 바뀔 때만
                 self.app.log(f'WARN {err}')
+            if self._src_err != err:
+                self.trace.emit('card.source', ok=False, why='missing')
             self._src_err = err
             self._src_ver = None
+            self._src_notify()
             return 0
         ver = (st.st_mtime_ns, st.st_size)
         if ver == self._src_ver and not force:
+            self._retry_notices()
             return 0
         with self._lock:
             if ver == self._src_ver and not force:
@@ -256,20 +295,47 @@ class Atelier:
                 err = f'카드 원천을 못 읽었다 ({e.__class__.__name__}: {str(e)[:200]})'
                 if self._src_err != err:
                     self.app.log(f'WARN {err} — 다음에 다시')
+                    self.trace.emit('card.source', ok=False, why=trace_mod.why_word(e.__class__.__name__) or 'error')
                 self._src_err = err
+                self._src_notify()
                 return 0
             first = self._src_ver is None and not self._extra
             meta_changed = sorted(k for k in set(extra) | set(self._extra) if extra.get(k) != self._extra.get(k))
             self._extra = extra
             self._src_ver = ver
+            prev_n = self._cards_n
+            self.trace_cards_shape(cards, prev_n)
+            self._src_warn = self._source_warning(cards, prev_n)
+            self._cards_n = len(cards)
+            if self._src_err is not None:
+                self.trace.emit('card.source', ok=True, why='recovered')
             self._src_err = None
+            self._src_notify()
             if meta_changed and not first:                  # 카드 밖 칸(판정 · 숫자 · 실패 칸)만 바뀌어도 화면이 알게 (2026-12-04 X5)
-                self.store.emit('board.meta', 'import', meta_event(self.board, meta_changed, extra), 'board', self.board, self.board)
+                try:
+                    self.store.emit('board.meta', 'import', meta_event(self.board, meta_changed, extra), 'board', self.board, self.board)
+                except StoreError as e:                     # 카드는 이미 저장됐다 — 알림만 다음 차례에 다시 (P04)
+                    self._meta_pending = list(meta_changed)
+                    self.app.log(f'WARN 카드 밖 칸 알림을 저장하지 못했다 ({e.__class__.__name__}) — 다음 주기에 다시')
+                    self.trace.emit('sync.retry', ok=False, why='meta-notify')
         if changed or (meta_changed and not first):
             self.app.bus.notify()
         if changed:
             self.app.log(f'IMPORT 카드 {total}장 중 {changed}장 바뀜 · 보드 {self.board}')
         return changed
+
+    def _retry_notices(self):
+        """저장소 오류로 못 낸 화면 알림(원천 상태 · 카드 밖 칸)을 다시 낸다 (P04)."""
+        if self._src_retry:
+            self._src_notify()
+        if self._meta_pending:
+            try:
+                self.store.emit('board.meta', 'import', meta_event(self.board, self._meta_pending, self._extra), 'board', self.board, self.board)
+            except StoreError:
+                return
+            self._meta_pending = None
+            self.trace.emit('sync.retry', ok=True, why='recovered')
+            self.app.bus.notify()
 
     def start_watch(self, every=1.0):
         if not self.source:
@@ -286,26 +352,297 @@ class Atelier:
                     sys.stderr.write(f'atelier 원천 감시 오류: {e!r}\n')
         threading.Thread(target=loop, name='atelier-source', daemon=True).start()
 
+    # ── 진단 기록 (2026-12-11) ──────────────────────────
+    def trace_serve_events(self):
+        """serve.start 를 남기고, 끌 때(bus.close — Hub.stop · serve_forever 가 둘 다 부른다) serve.stop 을 한 번 남긴다."""
+        if not self.trace.enabled:
+            return
+        port = (self.app.ports or [self.cfg.port])[0]
+        self.trace.emit('serve.start', ok=True, v=_version(), o=f'127.0.0.1:{port}', why='hub')
+        bus, inner = self.app.bus, self.app.bus.close
+        done = []
+
+        def close():
+            if not done:
+                done.append(1)
+                self.trace.emit('serve.stop', ok=True, v=_version(), o=f'127.0.0.1:{port}', why='hub')
+                lk = getattr(self, 'link', None)
+                if lk:
+                    lk.poke()
+            return inner()
+        bus.close = close
+        self._prune_thread = threading.Thread(target=self._prune_loop, daemon=True, name='trace-prune')   # 이 허브의 것 — 시험이 이것으로 본다 (L1)
+        self._prune_thread.start()
+
+    PRUNE_TICK = 30        # 초 — 하루 한 번(trace.PRUNE_EVERY)이 됐는지 보는 간격
+
+    def _prune_loop(self):
+        """사건이 없어도 보관 기간 지난 기록 파일을 지운다 (P07) — 쓰기가 없으면 prune 이 안 불리던 결함."""
+        while not self.app.stopping:
+            try:
+                self.trace.prune_if_due()
+            except Exception as e:   # noqa: BLE001 — 청소가 허브를 멈추면 안 된다
+                self.app.log(f'WARN 진단 기록 청소 실패: {e.__class__.__name__}')
+            end = time.monotonic() + self.PRUNE_TICK
+            while not self.app.stopping and time.monotonic() < end:
+                time.sleep(min(0.5, self.PRUNE_TICK))
+
+    def _source_warning(self, cards, prev_n):
+        """읽기는 됐는데 어긋난 것 → 화면 경고 글 (A08 · A10). 적용은 하되 눈에 띄게."""
+        ids = [str(c.get('id')) for c in cards if isinstance(c, dict)]
+        seen, dup = set(), []
+        for i in ids:
+            if i in seen and i not in dup:
+                dup.append(i)
+            seen.add(i)
+        warns = []
+        if dup:
+            warns.append(f'id 가 겹친 카드 {len(ids) - len(set(ids))}장이 한 장으로 합쳐졌다 (예: ' + ', '.join(d[:40] for d in dup[:3]) + ')')
+        if not cards and prev_n:
+            warns.append(f'카드 원천이 빈 목록이 됐다 (직전 {prev_n}장) — 파일을 확인')
+        w = ' · '.join(warns)
+        if w and w != self._src_warn:
+            self.app.log(f'WARN 카드 원천: {w}')
+        return w
+
+    def _src_notify(self):
+        """오류 · 경고가 바뀌면 열린 화면이 알게 한다 — board.meta(values 없음 → 화면이 data 를 다시 받는다) (A15). 처음 한 번은 조용히."""
+        cur = (self._src_err, self._src_warn)
+        if self._src_last is None:
+            self._src_last = cur
+            return
+        if cur == self._src_last:
+            return
+        try:
+            self.store.emit('board.meta', 'import', {'board': self.board, 'changed': ['ui.source']}, 'board', self.board, self.board)
+            self.app.bus.notify()
+        except StoreError as e:
+            # 알림을 못 냈다 — 「알렸다」 표시(_src_last)를 하지 않아 다음 감시 차례에 다시 한다 (P04)
+            self._src_retry = True
+            if not self._src_notify_warned:
+                self._src_notify_warned = True
+                self.app.log(f'WARN 카드 원천 상태 알림을 저장하지 못했다 ({e.__class__.__name__}) — 다음 주기에 다시')
+                self.trace.emit('sync.retry', ok=False, why='src-notify')
+            return
+        if self._src_notify_warned:
+            self.trace.emit('sync.retry', ok=True, why='recovered')
+        self._src_notify_warned = False
+        self._src_retry = False
+        self._src_last = cur
+
+    def ops_ids(self):
+        ops = self._extra.get('ops') if isinstance(self._extra, dict) else None
+        out = set()
+        for o in ops if isinstance(ops, list) else []:
+            if isinstance(o, dict) and o.get('title'):
+                out.add('ops:' + str(o['title']))
+        return out
+
+    def trace_cards_shape(self, cards, prev_n=None):
+        """읽기는 됐는데 어긋난 것 (A08~A10) — card.source why=empty · no-id · dup-id, n = 장수 · 겹친 수. 카드 글은 싣지 않는다."""
+        if not self.trace.enabled or not isinstance(cards, list):
+            return
+        ids = [c.get('id') for c in cards if isinstance(c, dict)]
+        key = (len(cards), sum(1 for i in ids if not i), len(ids) - len(set(ids)))
+        if key == getattr(self, '_shape_seen', None):
+            return
+        self._shape_seen = key
+        if not cards:
+            self.trace.emit('card.source', ok=False, why='empty', n=prev_n or None)
+            return
+        if key[1]:
+            self.trace.emit('card.source', ok=False, why='no-id', n=key[1])
+        if key[2]:
+            self.trace.emit('card.source', ok=False, why='dup-id', n=key[2])
+
+    # ── 토큰 · 계정 기록 (usage) ────────────────────────────────────────────────
+    def usage_start(self):
+        """60초마다 대화 기록을 이어 읽는 일꾼. 끄면 · 모듈이 없으면 아무것도 안 한다 (오류도 없다)"""
+        self.usage_mod, self.usage_path = usage_load.load()
+        self.usage_on = bool(self.usage_mod) and self.s.get('usage', True) is not False
+        self._usage_stop = threading.Event()
+        self.usage_thread = None
+        if not self.usage_on:
+            return
+        bus, inner = self.app.bus, self.app.bus.close
+        stop = self._usage_stop
+
+        def close():
+            stop.set()
+            return inner()
+        bus.close = close
+        self.usage_thread = threading.Thread(target=self.usage_mod.loop, args=(str(self.cfg.data_dir), str(self.cfg.root), stop),
+                                             kwargs={'keep': self.usage_keep()}, daemon=True, name='atelier-usage')
+        self.usage_thread.start()
+
+    def usage_keep(self):
+        try:
+            v = int(self.s.get('usage_keep') or 0)
+        except (TypeError, ValueError):
+            v = 0
+        return v if 1 <= v <= 3650 else getattr(self.usage_mod, 'KEEP_DEFAULT', 90)
+
+    def usage_page(self, req):
+        raw = usage_load.html(self.usage_path)
+        if raw is None:
+            raw = '<!doctype html><meta charset="utf-8"><title>토큰 · 계정 기록</title><p>토큰 · 계정 기록: 꺼짐 (화면 파일 없음)</p>'.encode()
+        return req.cached('"' + hashlib.sha256(raw).hexdigest()[:20] + '"', raw, 'text/html; charset=utf-8')
+
+    def usage_data(self, req):
+        q = req.query
+
+        def num(v):
+            try:
+                return int(v)
+            except (TypeError, ValueError):
+                return 0
+        if not self.usage_on:
+            d = {'ok': True, 'read': '', 'project': self.cfg.project or '', 'server': _version(), 'usage': False,
+                 'why': 'no-module' if not self.usage_mod else 'off', 'totals': {k: 0 for k in ('in', 'cw', 'cr', 'out', 'n')},
+                 'accts': [], 'models': [], 'by_day': [], 'asks': [], 'asks_total': 0, 'days': [], 'window': [], 'span': 0, 'pending': 0,
+                 'collect': {'at': 0, 'done': False, 'bad': 0, 'err': 0, 'none': True}, 'bad_rows': 0, 'lost': 0}
+        else:
+            self.usage_mod.kick(str(self.cfg.data_dir), str(self.cfg.root), keep=self.usage_keep())
+            d = self.usage_mod.data(str(self.cfg.data_dir), project=self.cfg.project or '', on=True, day=q.get('day') or '',
+                                    days_n=num(q.get('days')), version=_version())
+        r = json_response(d)
+        r.headers['Cache-Control'] = 'no-store'
+        return r
+
+    def trace_gate(self):
+        if not self.trace.enabled:
+            raise HttpError(404, 'off')
+
+    def trace_url(self):
+        if not self.trace.enabled:
+            return ''
+        return f'http://127.0.0.1:{(self.app.ports or [self.cfg.port])[0]}/__at/trace'
+
+    def trace_page(self, req):
+        self.trace_gate()
+        shared = trace_mod_html()
+        if shared is not None:
+            body = inject_toggle(shared)
+            return req.cached('"' + hashlib.sha256(body).hexdigest()[:20] + '"', body, 'text/html; charset=utf-8')
+        etag, raw = self.app.cache.file(WEB / 'trace.html')
+        return req.cached(etag, raw, 'text/html; charset=utf-8')
+
+    def trace_data(self, req):
+        self.trace_gate()
+        q = req.query
+        day = q.get('day') or ''
+        want = q.get('with') == 'kokbar'
+        kdir, mismatch = None, False
+        lk = getattr(self, 'link', None)
+        if want and lk and lk.kb.get('dir'):
+            if lk.kb.get('state') == 'mismatch':
+                mismatch = True
+            else:
+                kdir = lk.kb['dir']
+        pairs = {}
+        if want:
+            try:
+                pairs = {ln['kokbar_ask']: ln['atelier_ask'] for ln in self.store.ask_links(self.board) if ln.get('kokbar_ask') and ln.get('atelier_ask')}
+            except Exception:   # noqa: BLE001 — 짝 목록을 못 읽어도 id 로는 묶인다
+                pairs = {}
+
+        def num(v, default=None):
+            try:
+                return int(v)
+            except (TypeError, ValueError):
+                return default
+        d = trace_mod.data(self.cfg.data_dir, day=day, id=q.get('id') or '', errors=q.get('errors') in ('1', 'true'),
+                           page=num(q.get('page'), 1), n=num(q.get('n')), with_kokbar=kdir, want_kokbar=want, pairs=pairs,
+                           at=q.get('at') or '', project=self.cfg.project, can_merge=bool(lk and lk.kb.get('dir')), on=self.trace.enabled)
+        d['server'] = _version()
+        if mismatch:
+            d['kokbar']['why'] = 'mismatch'
+            d['merge_why'] = 'mismatch'
+        r = json_response(d)
+        r.headers['Cache-Control'] = 'no-store'
+        return r
+
     # ── nogo ───────────────────────────────────────────
     def nogo(self):
         v = self.s.get('nogo')
-        if not v:
+        if v is None or (isinstance(v, (list, str)) and not v):   # 없음 · [] · "" 만 「규칙 없음」 — false · 0 · {} 는 잘못된 설정 (A204)
             return []
         if isinstance(v, list):
-            return [str(x) for x in v]
+            pats = [x for x in v if isinstance(x, str)]
+            self._nogo_rx_check(pats)
+            if len(pats) != len(v):                      # 문자열이 아닌 항목 = 잘못된 설정 — str() 로 바꿔 쓰지 않고 프록시를 닫는다 (A204)
+                self._nogo_rx_bad = 'bad-shape'
+                self._nogo_note('bad-shape')
+            return pats
+        if not isinstance(v, str):
+            self._nogo_file_bad = 'bad-shape'
+            self._nogo_note('bad-shape')
+            return []
         p = self.cfg.resolve(v)
         try:
-            ver = p.stat().st_mtime_ns
+            stt = p.stat()
+            ver = (stt.st_mtime_ns, stt.st_size)
         except OSError:
-            return []
+            # 파일이 없다 — 지난 규칙을 그대로 쓴다. 한 번도 못 읽었으면 막는 규칙이 없는 것이니 프록시를 닫는다 (P01)
+            self._nogo_file_bad = '' if self._nogo_loaded else 'missing'
+            self._nogo_note('kept-last' if self._nogo_loaded else 'missing')
+            return self._nogo[0]
         if self._nogo[1] != ver:
             try:
                 d = json.loads(p.read_text(encoding='utf-8'))
-                pats = d.get('nogo') if isinstance(d, dict) else d
-                self._nogo = ([str(x) for x in pats or []], ver)
-            except (OSError, ValueError, RecursionError, TypeError):
-                return self._nogo[0]
+                pats = d.get('nogo') if isinstance(d, dict) else d      # 목록 또는 {"nogo": [...]}(다른 칸은 있어도 된다) 만 (R04)
+                if not isinstance(pats, list) or not all(isinstance(x, str) for x in pats):
+                    raise ValueError('nogo-shape')               # 모양이 틀린 것 = 잘못된 설정 — 빈 규칙으로 읽지 않는다
+                self._nogo = (list(pats), ver)
+                self._nogo_loaded = True
+                self._nogo_file_bad = ''
+                self._nogo_note('ok')
+            except (OSError, ValueError, RecursionError, TypeError, AttributeError):
+                self._nogo = (self._nogo[0], ver)             # 같은 깨진 파일을 되풀이해 읽지 않는다 — 고치면 ver 이 바뀐다
+                self._nogo_file_bad = '' if self._nogo_loaded else 'bad-json'
+                self._nogo_note('bad-json')
+        self._nogo_rx_check(self._nogo[0])
         return self._nogo[0]
+
+    def _nogo_rx_check(self, pats):
+        bad = [r for r in pats if not _rx_ok(r)]
+        self._nogo_rx_bad = 'bad-regex' if bad else ''
+        if bad:
+            self._nogo_note('bad-regex')
+
+    def nogo_problem(self):
+        """nogo 규칙을 믿을 수 없는 이유 — '' 이면 정상. missing · bad-json(한 번도 못 읽음) · bad-regex(맞출 수 없는 규칙).
+        이 값이 있으면 프록시는 모든 요청을 403 으로 닫는다(fail-closed) (P01)."""
+        self.nogo()
+        return self._nogo_file_bad or self._nogo_rx_bad
+
+    def _nogo_note(self, st):
+        """nogo 파일 상태가 바뀔 때만 로그 · 진단 기록 한 번 (nogo.load: ok · missing · kept-last · bad-json)."""
+        if st == self._nogo_st:
+            return
+        self._nogo_st = st
+        n = len(self._nogo[0])
+        if st == 'ok':
+            self.trace.emit('nogo.load', ok=True, why='ok', n=n)
+            return
+        msg = {'missing': 'nogo 파일이 없다 — 막는 주소가 없는 채로 돈다 (프록시가 모든 GET 을 그대로 보낸다)',
+               'kept-last': f'nogo 파일이 사라졌다 — 마지막으로 읽은 규칙 {n}개를 그대로 쓴다',
+               'bad-json': (f'nogo 파일을 못 읽었다(JSON 이 깨짐) — 마지막으로 읽은 규칙 {n}개를 그대로 쓴다' if self._nogo_loaded
+                            else 'nogo 파일을 못 읽었다(JSON 이 깨짐) — 규칙이 없어 프록시를 닫는다(모든 요청 403)'),
+               'bad-shape': 'nogo 설정이 문자열 목록(또는 json 파일 경로)이 아니다 — 프록시를 닫는다(모든 요청 403). 규칙을 고친다',
+               'bad-regex': 'nogo 에 맞출 수 없는 정규식이 있다 — 프록시를 닫는다(모든 요청 403). 규칙을 고친다'}[st]
+        if st == 'missing':
+            msg += ' — 프록시를 닫는다(모든 요청 403)'
+        self.app.log(f'WARN {msg}')
+        self.trace.emit('nogo.load', ok=False, why=st, n=n)
+
+    def nogo_blocked(self):
+        """nogo 에 걸려 막았다 — 경로는 안 남기고 NOGO_BLOCK_EVERY 초 묶음마다 막은 수만 (nogo.block)."""
+        self._block_n += 1
+        now = time.monotonic()
+        if now - self._block_t >= self.NOGO_BLOCK_EVERY:
+            self.trace.emit('nogo.block', ok=False, st=403, n=self._block_n)
+            self._block_n, self._block_t = 0, now
 
     def is_nogo(self, path):
         """원래 경로 · 퍼센트 인코딩을 (여러 번) 푼 경로 · // 와 . .. 를 정리한 경로 — 어느 쪽이든 걸리면 막는다.
@@ -318,7 +655,7 @@ class Atelier:
             try:
                 rx = re.compile(r, re.IGNORECASE)
             except re.error:
-                continue
+                return True       # 맞출 수 없는 규칙은 건너뛰지 않고 막는 쪽으로 (P01)
             if any(rx.search(v) for v in variants):
                 return True
         return False
@@ -357,7 +694,7 @@ class Atelier:
                 'proxy': self.up_origin if self.proxy else '', 'labels': dict(s.get('labels') or {}),
                 'scopes': list(s.get('scopes') or []), 'features': self.features(),
                 'source': {'path': str(self.source or ''), 'ok': bool(self.source) and self._src_err is None,
-                           'error': self._src_err or ''}}
+                           'error': self._src_err or '', 'warn': self._src_warn or ''}}
 
     def data(self, req):
         b = self._board(req)
@@ -378,7 +715,7 @@ class Atelier:
             return json.dumps({'ok': True, 'project': self.cfg.project, 'board': b, 'seq': seq,
                                'cards': self.store.cards(b), 'state': states, 'props': props, 'cancels': cancels,
                                'nogo': nogo, 'extra': self._extra, 'ui': self.ui()}, ensure_ascii=False)
-        etag, body = self.app.cache.memo(('at-data', b), (self.app.bus.seq, self._src_ver, tuple(nogo), self._src_err), produce)
+        etag, body = self.app.cache.memo(('at-data', b), (self.app.bus.seq, self._src_ver, tuple(nogo), self._src_err, self._src_warn), produce)
         return req.cached(etag, body, 'application/json; charset=utf-8')
 
     # ── 검증 장부 (2026-11-04) ──────────────────────────
@@ -479,20 +816,26 @@ class Atelier:
         b = self._board(req)
         cid = unquote(req.params['id'])[:200]
         body = req.json()
-        state = str(body.get('state') or '새로')
-        if state not in self.states:
+        raw_state = body.get('state')
+        state = str(raw_state or '')
+        if not raw_state or state not in self.states:             # state 칸이 없으면 「새로」 로 되돌리지 않고 거절한다 (A12)
+            self.trace.emit('state.set', ok=False, st=400, why='no-state' if not raw_state else 'rejected')
             raise HttpError(400, 'state', {'allowed': list(self.states), 'error': 'state'})
         tok = req.headers.get('X-Devtools-Token', '')
         by_token = bool(tok) and hmac.compare_digest(tok, self.app.token) and not req.origin
         by = str(body.get('by') or 'kokbar')[:40] if by_token else '사람'
         note = str(body.get('note') or '')[:300]
         note_id = str(body.get('note_id') or '')[:80]
-        if not (cid.startswith('ops:') or cid.startswith(link_mod.core_link.CARD_PREFIX)):
-            self._card(req, b)                                   # 원천에 없으면 404 (kq- 는 받은 칸 카드를 만든다)
         try:
+            if not (cid.startswith('ops:') or cid.startswith(link_mod.core_link.CARD_PREFIX)):
+                self._card(req, b)                               # 원천에 없으면 404 (kq- 는 콕바 기록에 있을 때만 받은 칸 카드를 만든다)
             seq, dup = self.link.apply_state(cid, state, by, note, note_id, str(body.get('ask') or ''))
-        except LookupError:
+        except (LookupError, HttpError) as e:
+            if isinstance(e, HttpError) and e.status != 404:
+                raise
+            self.trace.emit('state.set', ok=False, st=404, why='phantom')   # 없는 카드 — 유령 카드를 만들지 않는다 (A11)
             raise HttpError(404, 'card', {'card': cid})
+        self.trace.emit('state.set', ok=True, st=200, why='dup' if dup else 'ok')
         st = self.store.card_states(b).get(cid) or {}
         return json_response({'ok': True, 'seq': seq, 'dup': dup,
                               'state': {'state': st.get('state') or state, 'by': st.get('by') or by, 'at': _local(st.get('at')),
@@ -520,10 +863,9 @@ class Atelier:
         else:
             raise HttpError(404, 'card', {'card': cid})
         _, seq = self.store.put_card(b, card, '사람' if req.origin else 'kb')
-        try:
-            self.store.link_ask(b, kokbar=kid, card=cid, by='link')
-        except Exception:   # noqa: BLE001 — 짝은 이미 있을 수 있다
-            pass
+        if not self.link.save_pair(kid, cid):            # 짝은 이미 있을 수 있다(Conflict=됐다). 저장소 오류는 삼키지 않는다 (P04)
+            self.app.bus.notify()
+            raise HttpError(503, 'pair-save', {'message': '카드는 만들었지만 문의와 짝을 못 저장했다 — 다시 누르면 이어서 한다', 'card': cid})
         self.app.bus.notify()
         return json_response({'ok': True, 'seq': seq, 'card': card})
 
@@ -616,12 +958,17 @@ class Atelier:
         site = (req.headers.get('Sec-Fetch-Site') or '').lower()
         if site in ('cross-site', 'same-site'):
             raise HttpError(403, 'cross-site')
+        prob = self.nogo_problem()
+        if prob:      # nogo 를 믿을 수 없으면 프록시 전체를 닫는다 (P01)
+            self.nogo_blocked()
+            raise HttpError(403, 'nogo-' + prob, {'message': f'nogo 규칙을 쓸 수 없다({prob}) — kb doctor 로 확인'})
         if method not in ('GET', 'HEAD'):
             if req.origin not in self.own_origins(req):
                 raise HttpError(403, 'origin')
         elif self.is_nogo(path) or self.is_nogo(path_q):   # 푼 경로 · 대상에 그대로 가는 원래 경로 둘 다
             body = (f'<!doctype html><meta charset="utf-8"><body style="font:15px system-ui;padding:40px;color:#b42318">'
                     f'Atelier 가 막은 주소 — {_html(path)}<br>열기만 해도 DB 를 쓰는 GET 이다 (nogo). 확인이 필요하면 앱에서 직접 연다.</body>')
+            self.nogo_blocked()
             return Response(403, body, 'text/html; charset=utf-8')
         body = req.body() if method not in ('GET', 'HEAD') else None
         mine = self.own_origins(req)
@@ -645,7 +992,11 @@ class Atelier:
             data = r.read()
             c.close()
         except (OSError, http.client.HTTPException) as e:
+            self.trace.emit('proxy.fail', ok=False, st=502, why='refused' if isinstance(e, ConnectionRefusedError) else (trace_mod.why_word(e.__class__.__name__) or 'error'))
+            self.app.log(f'PROXY 502 {e.__class__.__name__}')        # 경로 · 값은 안 적는다 (A14)
             return Response(502, f'앱({self.up_origin})에 닿지 못했다: {e.__class__.__name__}', 'text/plain; charset=utf-8')
+        if r.status >= 500:
+            self.trace.emit('proxy.fail', ok=False, st=r.status, why='upstream')
         ctype = r.getheader('Content-Type', '') or 'application/octet-stream'
         if TEXTISH.search(ctype):
             for o in self.up_origins:
@@ -664,6 +1015,14 @@ class Atelier:
         if method != 'HEAD':
             h.wfile.write(data)
         return None
+
+
+def _rx_ok(r):
+    try:
+        re.compile(r, re.IGNORECASE)
+        return True
+    except (re.error, RecursionError, OverflowError):
+        return False
 
 
 def nogo_variants(path):
@@ -716,6 +1075,47 @@ def _html(s):
 
 
 __all__ = ['register', 'load_source', 'import_source', 'put_proposal', 'put_votes', 'latest_votes']
+
+
+def _version():
+    try:
+        return (HERE / 'VERSION').read_text(encoding='utf-8').strip()
+    except OSError:
+        return ''
+
+
+SHARED_FIT = re.compile(rb"location\.pathname")
+
+
+def trace_mod_html():
+    """콕바 일꾼이 만든 trace.html 이 있고 자료 주소를 `location.pathname` 기준으로 잡으면 그 바이트 (아니면 None → Atelier 자체 화면).
+    환경변수 DEVTOOLS_TRACE_HTML 이 있으면 그 파일 (시험용)."""
+    import os
+    p = os.environ.get('DEVTOOLS_TRACE_HTML')
+    path = Path(p) if p else HERE.parent / 'kokbar' / 'server' / 'kokbar_server' / 'trace.html'
+    try:
+        raw = path.read_bytes()
+    except OSError:
+        return None
+    return raw if SHARED_FIT.search(raw) else None
+
+
+TOGGLE = """<script>(function(){var on=new URLSearchParams(location.search).get('with')==='kokbar',f=window.fetch;
+if(f)window.fetch=function(u,o){if(on&&typeof u==='string'&&u.indexOf('/__at/trace/data')>=0&&u.indexOf('with=')<0)u+=(u.indexOf('?')<0?'?':'&')+'with=kokbar';return f.call(this,u,o)};
+addEventListener('DOMContentLoaded',function(){var l=document.createElement('label'),c=document.createElement('input');
+l.style.cssText='position:fixed;right:8px;bottom:8px;z-index:9;background:#fff;border:1px solid #ccc;border-radius:6px;padding:4px 8px;font:13px system-ui;color:#222';
+c.type='checkbox';c.checked=on;c.onchange=function(){var q=new URLSearchParams(location.search);if(c.checked)q.set('with','kokbar');else q.delete('with');location.search=q.toString()};
+l.appendChild(c);l.appendChild(document.createTextNode(' 콕바 기록 같이 보기'));document.body.appendChild(l)})})();</script>""".encode('utf-8')
+
+
+def inject_toggle(raw):
+    if '콕바 기록 같이 보기'.encode() in raw:               # 화면에 이미 토글이 있으면 덧붙이지 않는다
+        return raw
+    m = re.search(rb'<head[^>]*>', raw, re.I)
+    if m:
+        return raw[:m.end()] + TOGGLE + raw[m.end():]
+    m = re.search(rb'<html[^>]*>', raw, re.I) or re.search(rb'<!doctype[^>]*>', raw, re.I)
+    return raw[:m.end()] + TOGGLE + raw[m.end():] if m else TOGGLE + raw
 
 
 def ledger_repo(cfg):

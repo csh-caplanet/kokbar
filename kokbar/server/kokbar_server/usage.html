@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>콕바 토큰 · 계정 기록</title>
+<link rel="icon" href="data:,">
+<style>
+:root { --bg:#f6f4ef; --surface:#fff; --ink:#1d1f24; --mute:#6b6f7a; --accent:#9a7432; --line:#e2ddd2; --ok:#2f7d4a; --bad:#c0392b; --unk:#9aa0ab; --warn:#b7791f; --ver:#6b4fa0; color-scheme: light; }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 300 15px/1.6 "IBM Plex Sans KR", -apple-system, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif; }
+header { position: sticky; top: 0; z-index: 1; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; padding: 12px 20px; background: var(--surface); border-bottom: 1px solid var(--line); }
+h1 { margin: 0; font: 600 18px/1.3 "Hahmlet", "AppleMyungjo", serif; min-width: 0; overflow-wrap: anywhere; }
+h2 { margin: 0 0 8px; font: 600 15px/1.3 "Hahmlet", "AppleMyungjo", serif; }
+.mute { color: var(--mute); font-size: 13px; }
+.tools { margin-left: auto; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; min-width: 0; }
+select, button { background: transparent; color: var(--ink); border: 1px solid var(--line); border-radius: 8px; padding: 5px 10px; font: inherit; font-size: 14px; cursor: pointer; max-width: 100%; }
+select:focus-visible, button:focus-visible, summary:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+main { max-width: 1200px; margin: 0 auto; padding: 16px; display: grid; gap: 14px; }
+section { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; min-width: 0; }
+.off { color: var(--bad); }
+.sum { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; }
+.sum div { border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; min-width: 0; }
+.sum b { display: block; font: 600 22px/1.2 "Hahmlet", serif; }
+.sum .bad { border-color: var(--bad); } .sum .bad b { color: var(--bad); }
+.band { display: flex; height: 34px; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+.band button { flex: 1 1 0; min-width: 0; padding: 0; border: 0; border-radius: 0; background: #efece4; position: relative; }
+.band button.on { outline: 2px solid var(--accent); outline-offset: -2px; }
+.band i { position: absolute; left: 0; right: 0; height: 33%; }
+.band .l-conn { top: 0; } .band .l-ver { top: 33%; } .band .l-rej { top: 66%; }
+.c-ok { background: var(--ok); } .c-bad { background: var(--bad); } .c-warn { background: var(--warn); } .c-ver { background: var(--ver); } .c-unk { background: var(--unk); }
+.axis { display: flex; justify-content: space-between; color: var(--mute); font-size: 11px; }
+.legend { display: flex; gap: 12px; flex-wrap: wrap; font-size: 13px; color: var(--mute); margin-top: 6px; }
+details { border-bottom: 1px solid var(--line); }
+details summary { cursor: pointer; padding: 5px 2px; font-size: 14px; overflow-wrap: anywhere; }
+.pill { display: inline-block; border-radius: 10px; padding: 0 8px; font-size: 12px; color: #fff; background: var(--unk); }
+.pill.done { background: var(--ok); } .pill.answered { background: var(--ok); } .pill.failed { background: var(--bad); } .pill.stuck { background: var(--warn); }
+.wf { display: grid; grid-template-columns: minmax(70px, 130px) 1fr minmax(60px, 100px); gap: 4px 8px; align-items: center; font-size: 13px; padding: 6px 0; }
+.wf .lab { overflow-wrap: anywhere; } .wf .ms { text-align: right; color: var(--mute); }
+.track { position: relative; height: 14px; background: #efece4; border-radius: 3px; }
+.track i { position: absolute; top: 0; bottom: 0; min-width: 4px; border-radius: 3px; }
+.why { font: 12px/1.4 ui-monospace, Menlo, monospace; color: var(--mute); overflow-wrap: anywhere; }
+table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 13px; }
+th, td { text-align: left; padding: 4px 6px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; vertical-align: top; }
+th { color: var(--mute); font-weight: 400; font-size: 12px; }
+td.dot { width: 22px; }
+.dot i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; }
+.more { margin-top: 8px; }
+@media (max-width: 768px) { header { padding: 10px 12px; } main { padding: 10px; } .tools { margin-left: 0; } .hide-s { display: none; } .wf { grid-template-columns: 70px 1fr 56px; } }
+
+.barrow { display: grid; grid-template-columns: minmax(80px, 180px) 1fr minmax(70px, 130px); gap: 4px 8px; align-items: center; font-size: 13px; padding: 4px 0; }
+.barrow .lab { overflow-wrap: anywhere; } .barrow .val { text-align: right; color: var(--mute); }
+.stack { display: flex; height: 14px; background: #efece4; border-radius: 3px; overflow: hidden; }
+.stack i { display: block; min-width: 0; } .k-in { background: var(--accent); } .k-out { background: var(--ok); } .k-re { background: #b9b3a3; }
+.num { text-align: right; font-variant-numeric: tabular-nums; }
+.note { color: var(--mute); font-size: 13px; margin: 6px 0 0; }
+.fail { color: var(--bad); }
+</style>
+</head>
+<body>
+<header>
+  <h1 id="title">콕바 토큰 · 계정 기록</h1>
+  <span class="mute" id="state"></span>
+  <div class="tools">
+    <label class="mute">보는 기간 <select id="span" aria-label="보는 기간">
+      <option value="1">오늘</option><option value="7" selected>7일</option><option value="30">30일</option><option value="90">90일</option></select></label>
+    <button type="button" id="reload">다시 읽음</button>
+  </div>
+</header>
+<main>
+  <section aria-labelledby="h-sum"><h2 id="h-sum">합계</h2><div class="sum" id="sum"></div><p class="note" id="notes"></p></section>
+  <section aria-labelledby="h-acct"><h2 id="h-acct">계정별</h2><div id="accts"></div></section>
+  <section aria-labelledby="h-day"><h2 id="h-day">날짜별</h2><div id="days"></div></section>
+  <section aria-labelledby="h-ask"><h2 id="h-ask">문의별 (어림값)</h2><div id="asks"></div>
+    <p class="note">한 세션이 여러 문의를 섞어 일하면 숫자도 섞입니다. 문의에 답한 마지막 한 번의 답 자체는 다음 수집 때 「문의 없음」 에 들어갑니다. 구독 남은 한도는 알 수 없고, 돈으로 바꾸지 않습니다.</p></section>
+</main>
+<script>
+(function () {
+  'use strict';
+  var BASE = location.pathname.replace(/\/+$/, '');   // /usage · /__at/usage — 자료는 같은 주소 + /data
+  function $(id) { return document.getElementById(id); }
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  function f(n) { return Number(n || 0).toLocaleString('en-US'); }
+  function rd(a) { return a['in'] + a.cw; }
+  function sumCell(label, v, sub) { return '<div><b>' + f(v) + '</b><span class="mute">' + label + (sub ? ' · ' + sub : '') + '</span></div>'; }
+  function bars(rows, key, nameFn) {
+    var max = rows.reduce(function (m, a) { return Math.max(m, rd(a) + a.out + a.cr); }, 0) || 1;
+    return rows.map(function (a) {
+      var w = function (v) { return (100 * v / max).toFixed(2) + '%'; };
+      return '<div class="barrow"><span class="lab">' + esc(nameFn(a)) + '</span><div class="stack" title="읽기 ' + f(rd(a)) + ' · 쓰기 ' + f(a.out) + ' · 다시 읽음 ' + f(a.cr) + '">' +
+        '<i class="k-in" style="width:' + w(rd(a)) + '"></i><i class="k-out" style="width:' + w(a.out) + '"></i><i class="k-re" style="width:' + w(a.cr) + '"></i></div>' +
+        '<span class="val">' + f(rd(a)) + ' / ' + f(a.out) + '</span></div>';
+    }).join('');
+  }
+  function table(rows, first, firstFn) {
+    if (!rows.length) return '<p class="mute">기록 없음</p>';
+    return '<table><thead><tr><th>' + first + '</th><th class="num">문의 읽기</th><th class="num">답변 쓰기</th><th class="num hide-s">다시 읽음</th><th class="num hide-s">호출</th></tr></thead><tbody>' +
+      rows.map(function (a) { return '<tr><td>' + esc(firstFn(a)) + '</td><td class="num">' + f(rd(a)) + '</td><td class="num">' + f(a.out) + '</td><td class="num hide-s">' + f(a.cr) + '</td><td class="num hide-s">' + f(a.n) + '</td></tr>'; }).join('') + '</tbody></table>';
+  }
+  function draw(d) {
+    var t = d.totals, notes = [];
+    $('title').textContent = '콕바 토큰 · 계정 기록' + (d.project ? ' — ' + d.project : '');
+    $('state').textContent = d.usage ? '' : '꺼짐 (--usage off)';
+    $('state').className = d.usage ? 'mute' : 'mute off';
+    $('sum').innerHTML = sumCell('문의 읽기', rd(t), '입력 + 캐시 저장') + sumCell('답변 쓰기', t.out, '출력') + sumCell('다시 읽음', t.cr, '캐시 읽기') + sumCell('호출', t.n, d.span === 1 ? d.day : d.window[d.window.length - 1] + ' ~ ' + d.window[0]);
+    if (d.intent === 'unreadable') notes.push('<span class="fail">읽기 실패 — 수집 의도 기록(usage/intent.json)을 읽지 못하거나 깨져서 수집을 멈췄습니다. 두 번 세지 않으려고 지우지 않았습니다. 권한을 보세요. 아래 숫자를 믿지 마세요.</span>');
+    else if (!d.ok) notes.push('<span class="fail">읽기 실패 — ' + (d.unread ? '대화 기록 파일 ' + d.unread + '개를' : '기록 파일을') + ' 읽지 못했습니다. 아래 숫자를 믿지 마세요 (0 이 아닙니다).</span>');
+    else if (d.read === 'partial') notes.push('<span class="fail">일부 빠짐 — 대화 기록 파일 ' + d.unread + '개를 읽지 못했습니다. 아래 숫자는 그만큼 모자랍니다.</span>');
+    if (!d.usage) notes.push('수집이 꺼져 있어 새 기록은 쌓이지 않습니다.');
+    if (d.collect.none) notes.push('아직 수집한 적이 없습니다 — 잠시 뒤 「다시 읽음」 을 누르세요.');
+    else if (!d.collect.done) notes.push('수집이 아직 끝나지 않았습니다 — 큰 기록을 이어서 읽는 중입니다.');
+    if (d.collect.bad || d.bad_rows) notes.push('깨진 줄 ' + (d.collect.bad + d.bad_rows) + '개는 건너뛰었습니다.');
+    if (d.lost) notes.push('하루 한도를 넘어 못 쓴 줄 ' + d.lost + '개.');
+    notes.push('아직 문의에 붙이지 않은 호출 ' + d.pending + '건은 「문의 없음」 에 들어 있습니다.');
+    $('notes').innerHTML = notes.join('<br>');
+    $('accts').innerHTML = bars(d.accts, 'acct', function (a) { return a.acct + ' · ' + a.tool; }) + table(d.accts, '계정', function (a) { return a.acct + ' · ' + a.tool; });
+    $('days').innerHTML = table(d.by_day, '날짜', function (a) { return a.day; });
+    $('asks').innerHTML = table(d.asks, '문의', function (a) { return (a.ask || '문의 없음') + (a.sessions > 1 ? ' · 세션 ' + a.sessions : ''); }) +
+      (d.asks_total > d.asks.length ? '<p class="mute">위 ' + d.asks.length + '건만 — 전체 ' + d.asks_total + '건</p>' : '');
+  }
+  function load() {
+    $('state').textContent = '읽는 중';
+    var s = BASE + '/data?days=' + encodeURIComponent($('span').value);
+    fetch(s, { cache: 'no-store' }).then(function (r) { if (!r.ok) throw new Error('http ' + r.status); return r.json(); }).then(draw).catch(function (e) {
+      $('state').className = 'mute fail'; $('state').textContent = '읽기 실패 — ' + e.message;
+    });
+  }
+  $('span').addEventListener('change', load);
+  $('reload').addEventListener('click', load);
+  load();
+})();
+</script>
+</body>
+</html>

@@ -80,7 +80,7 @@ function makeBar(k) {
     <div class="tabs" role="group" aria-label="시각">${[['0', '모두'], ['300000', '최근 5분'], ['3600000', '최근 1시간']].map(([v, t]) => `<button type="button" data-lg-time="${v}" aria-pressed="${v === '0'}">${t}</button>`).join('')}</div>
     <ol class="lg-list" data-lg-list></ol>
     <p class="lg-none" data-lg-none hidden>아직 기록이 없습니다 — 이 탭에서 난 오류 · 경고 · 실패한 요청 · 연결 기록이 여기 모입니다</p>
-    <div class="lg-acts"><a class="pb act-link" data-act-link href="#" target="_blank" rel="noopener" hidden title="활동 기록 — 이 수신기가 받은 누른 요소 · 10분 활동량 · 낱건 (새 탭)">활동 기록 ↗</a><button type="button" class="pb" data-lg-dl>txt 내려받기</button><button type="button" class="pb primary" data-lg-attach>문의에 붙이기</button></div>
+    <div class="lg-acts"><a class="pb act-link" data-act-link href="#" target="_blank" rel="noopener" hidden title="활동 기록 — 이 수신기가 받은 누른 요소 · 10분 활동량 · 낱건 (새 탭)">활동 기록 ↗</a><a class="pb act-link" data-trace-link href="#" target="_blank" rel="noopener" hidden title="진단 기록 — 보내기 · 연결이 제대로 흘렀는지 · 어긋난 곳 (새 탭)">진단 기록 ↗</a><button type="button" class="pb" data-lg-dl>txt 내려받기</button><button type="button" class="pb primary" data-lg-attach>문의에 붙이기</button></div>
   </div>
   <div class="pop" id="k-pop" part="pop" role="dialog" aria-label="문의 적기" hidden>
     <div class="krow"><div class="kinds" role="radiogroup" aria-label="문의 종류">${KINDS.map((x) => `<button type="button" role="radio" data-kind="${x}" title="${KIND_TIP[x]}">${x}</button>`).join('')}</div><small class="ver" title="콕바 버전 — 빌드에 박힌 값">v${esc(VERSION)}</small><button type="button" class="klog" data-logs aria-expanded="false" aria-controls="k-logs" title="로그 — 콘솔 오류 · 경고 · 실패한 요청 · 스크립트 오류 · 콕바 연결 기록(이 탭, 종류마다 최근 200건)">로그</button><button type="button" class="kinfo" data-info aria-pressed="false" ${ico(TIP.info, '콕바 정보')}>!</button></div>
@@ -640,6 +640,8 @@ function makeBar(k) {
         $('[data-lg-dl]').disabled = $('[data-lg-attach]').disabled = ! rows.length;
         // 활동 기록 링크 (1.0.43) — 수신기가 활동 기록을 받을 때만(/ping activity). 옛 수신기 · --activity off 면 숨김
         const al = $('[data-act-link]'); al.hidden = ! (k.ask && k.activityServer === true); if ( ! al.hidden ) al.href = k.ask + '/activity';
+        // 진단 기록 링크 (1.0.46) — 수신기 /ping caps 에 trace 가 있을 때만(k.traceServer). Atelier(lite)는 /__at/v1 이 아니라 /__at/trace 화면
+        const tl = $('[data-trace-link]'); tl.hidden = ! (k.ask && k.traceServer === true); if ( ! tl.hidden ) tl.href = k.lite?.() ? k.ask.replace(/\/v1\/?$/, '') + '/trace' : k.ask + '/trace';
     };
     k.bar_onLog = () => { if ( ! logsBox.hidden ) { clearTimeout(renderLogs.t); renderLogs.t = setTimeout(renderLogs, 150); } };
     const openLogs = () => {
@@ -1827,7 +1829,11 @@ function makeBar(k) {
             if ( seq !== hSeq ) return;
             hItems = []; hData = null;
             $('[data-h-count]').textContent = '';
-            list.innerHTML = `<p class="h-empty">세션 수신기가 꺼져 있어 목록을 못 받았습니다${k.cfg.historyUrl ? ' — 아래 「전체 보기」 로 보세요' : ''}</p>`;
+            // 상태별 문구 (1.0.46 K3) — 수신기가 답은 했는데 오류(500 등)인 것과 아예 닿지 않은 것을 가른다. 연결 로그에도 한 줄
+            const hs = /^HTTP (\d{3})/.exec(e?.message || '')?.[1];
+            const hmsg = hs ? `수신기가 오류(HTTP ${hs})로 답해 목록을 못 받았습니다` : e?.name === 'TimeoutError' ? '수신기가 시간 안에 답하지 않아 목록을 못 받았습니다' : '세션 수신기에 닿지 않아 목록을 못 받았습니다';
+            k.log?.('link', '기록 읽기 실패 · /history ' + (hs ? 'HTTP ' + hs : e?.name === 'TimeoutError' ? '시간 초과' : '닿지 않음'));
+            list.innerHTML = `<p class="h-empty">${hmsg}${k.cfg.historyUrl ? ' — 아래 「전체 보기」 로 보세요' : ''}</p>`;
             $('[data-h-more]').hidden = true;
             all.hidden = ! k.cfg.historyUrl;
         }
@@ -2089,7 +2095,8 @@ function makeBar(k) {
     // ── 연결 · 처리 중 표시 (코어가 부른다)
     // 연결 표시 (1.0.39) — st: up · down(끊김 · 다시 시도 중) · wrong(같은 주소에 다른 프로젝트 수신기). 끊기면 처리 중 · 답 옴 보다 끊김이 앞선다
     const LINK_TIP = { up: '수신기 연결됨 — 「문의」가 작업 세션 수신기로 바로 갑니다', down: '연결 끊김 · 다시 시도 중 — 「문의」는 클립보드 복사로 대신합니다', wrong: '연결 끊김 — 같은 주소에 다른 프로젝트의 수신기가 있습니다' };
-    const linkTip = () => k.linkSt === 'wrong' ? LINK_TIP.wrong + (k.wrongProject ? ` (${k.wrongProject})` : '') : LINK_TIP[k.linked ? 'up' : 'down'];
+    const whyKnown = () => k.linkWhy === k.whyOrigin || k.linkWhy === '수신기가 응답하지 않음';
+    const linkTip = () => k.linkSt === 'wrong' ? LINK_TIP.wrong + (k.wrongProject ? ` (${k.wrongProject})` : '') : k.linked || ! whyKnown() ? LINK_TIP[k.linked ? 'up' : 'down'] : '연결 끊김 · ' + k.linkWhy + ' — 「문의」는 클립보드 복사로 대신합니다';
     const SENT_TEXT = { busy: '처리 중', done: '답 옴' }, SENT_TIP = { busy: '세션이 요청을 받아 처리하는 중 — 답이 오면 바뀐다', done: '세션의 답이 왔다' };
     const paintLink = (ok, st) => {
         if ( ok ) k.bar_confirm?.();   // 저장됐는지 모르는 보내기가 있으면 같은 cid 로 확인 (1.0.41, F150)
@@ -2099,7 +2106,14 @@ function makeBar(k) {
         $('.dot').classList.toggle('is-on', ok);
         $('[data-ask]').dataset.tip = ok ? '문의 — 작업 세션 수신기가 받는 중 · 「보내기」로 바로 전달' : '문의 — ' + linkTip().replace(' — 「문의」는', ' · 「보내기」는');
         const note = $('[data-link-note]');
-        if ( note ) { note.hidden = ok; note.textContent = ok ? '' : linkTip(); }
+        if ( note ) {
+            note.hidden = ok; note.textContent = ok ? '' : linkTip();
+            // 원인을 모르거나(응답 없음) 허용 목록 문제면 수신기가 적은 이유를 볼 수 있게 /trace 링크 (1.0.46 K1)
+            if ( ! ok && st === 'down' && k.ask && (k.linkWhy === k.whyOrigin || ! whyKnown()) ) {
+                const a = document.createElement('a'); a.href = k.ask + '/trace'; a.target = '_blank'; a.rel = 'noopener'; a.textContent = '수신기 /trace 에서 원인 보기 ↗';
+                note.append(' · ', a);
+            }
+        }
         badge.title = ok && bar.dataset.sent ? SENT_TIP[bar.dataset.sent] : linkTip();
         badge.setAttribute('aria-label', '콕바 — ' + (ok ? '연결됨' : st === 'wrong' ? '다른 프로젝트 수신기' : '연결 끊김 · 다시 시도 중'));
         if ( ! pop.hidden ) fit(pop);

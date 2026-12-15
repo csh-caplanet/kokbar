@@ -38,6 +38,8 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
 .top h1.mark{font-weight:750;letter-spacing:-.03em;font-size:19px;padding:.1rem .3rem;margin-left:-.3rem;border-radius:8px;cursor:default}
 .top h1.mark span{background:linear-gradient(90deg,var(--brand),#d97706);-webkit-background-clip:text;background-clip:text;color:transparent}
 .top h1.mark:hover{background:var(--surface-2)}
+.top a.markhome{color:inherit;text-decoration:none;display:inline-flex}.top a.markhome h1.mark{cursor:pointer}
+.top a.markhome:focus-visible{outline:2px solid var(--brand);outline-offset:2px;border-radius:8px}
 .top .verdict{padding:3px 10px;border-radius:999px;font-weight:700;font-size:12.5px;background:var(--bad-soft);color:var(--bad);white-space:nowrap}
 .top .verdict.go{background:var(--ok-soft);color:var(--ok)}
 .top .meta{color:var(--muted);font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
@@ -327,7 +329,7 @@ details.cd.ktab-kokbar>.cb>:not(.ktabs):not(.kbx):not(.promote){display:none}
 </svg>
 
 <header class="top" id="top">
-  <h1 class="mark" title="Atelier — 배포 전 공방">Ate<span>lier</span></h1>
+  <a class="markhome" href="/" title="홈으로 (주소 뒤 ?… · #… 없이)"><h1 class="mark" title="Atelier — 배포 전 공방">Ate<span>lier</span></h1></a>
   <span class="verdict" id="verdict">…</span>
   <span class="meta" id="meta"></span>
   <div class="tools">
@@ -380,6 +382,10 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 /* 보드 이름 — 서버가 페이지를 줄 때 넣는다(설정 [atelier] board). ?board= 로 바꿔 볼 수도 있다 */
 const BOARD = new URLSearchParams(location.search).get('board') || "__AT_BOARD__";
 const API = '/__at/boards/' + encodeURIComponent(BOARD);
+/* 화면 오류를 진단 기록(/__at/v1/trace, ev ui.error)에 — 이유 한 낱말만, 글 · 값은 보내지 않는다. 같은 이유는 30초에 한 번 */
+const uiErrAt = {};
+const uiErr = (why) => { const t = Date.now(); if (t - (uiErrAt[why] || 0) < 30000) return; uiErrAt[why] = t;
+  try { fetch('/__at/v1/trace', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ events: [{ ev: 'ui.error', ok: false, why }] }) }).catch(() => {}); } catch (e) {} };
 const postJson = (path, body) => fetch(API + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 /* 앱 주소(프록시 대상, 설정 [atelier] proxy) · 구분(cat) 이름 · 메뉴 트리 · 작업대 나누기 — 자료를 읽은 뒤 채운다 */
 let LOCAL = '', CATS = [], TREES = {}, LINKS = [], FEAT = new Set(), STATES = ['새로', '처리중', '확인대기', '피드백', '완료', '보류'];
@@ -604,7 +610,9 @@ const openUrl = (s) => { if (!s) return null; try { const u = new URL(String(s),
 /* nogo — 원래 경로와 퍼센트 인코딩을 푼 경로, 대소문자 가리지 않음 (서버 프록시도 같은 규칙으로 한 번 더 막는다) */
 const nogoHit = (path) => { const ps = [path]; let p = path; for (let i = 0; i < 3; i++) { let n; try { n = decodeURIComponent(p); } catch (e) { break; } if (n === p) break; ps.push(n); p = n; } return (D.nogo || []).some((r) => { try { const x = new RegExp(r, 'i'); return ps.some((v) => x.test(v) || x.test(v.replace(/\/{2,}/g, '/'))); } catch (e) { return false; } }); };
 /* 원천을 못 읽었을 때(data ui.source.ok false) — 빈 보드처럼 보이지 않게 맨 위에 오류 한 줄 (W10 C9) */
-const srcErrHtml = () => { const x = D?.ui?.source; return x && x.ok === false ? `<p class="note-ask srcerr" role="alert"><b>카드 원천을 못 읽었다</b> — ${esc(x.path || '')} · ${esc(x.error || '이유 모름')}. 설정 [atelier] source 를 본다</p>` : ''; };
+const srcErrHtml = () => { const x = D?.ui?.source;
+  if (x && x.ok === false) return `<p class="note-ask srcerr" role="alert"><b>카드 원천을 못 읽었다</b> — ${esc(x.path || '')} · ${esc(x.error || '이유 모름')}. 설정 [atelier] source 를 본다</p>`;
+  return x && x.warn ? `<p class="note-ask srcwarn" role="status" style="background:var(--warn-soft);color:var(--warn)"><b>카드 원천 주의</b> — ${esc(x.warn)}. ${esc(x.path || '')}</p>` : ''; };
 /* ── 콕바 연동 (2026-12-04 W6) — GET /__at/link 한 번 + 사건 link.state · note.linked. 연동이 꺼졌거나 못 찾으면(모드 b) 배지 · 받은 칸 · 콕바 탭 · 활동 링크 없음 ── */
 let LK = null;   // /__at/link 응답 {mode, kokbar:{state,version,port,compat,caps…}, queue, inbox_cards, activity_url, inbox_url}
 const linkOn = () => !!LK && LK.mode !== 'off' && !!LK.kokbar && LK.kokbar.state !== 'off';
@@ -655,7 +663,8 @@ const drawLink = () => {
   const k = LK.kokbar, st = k.state;
   b.className = 'kbl ' + st; b.hidden = false;
   b.textContent = st === 'up' ? `콕바 연결 · ${k.version || '?'}` : st === 'down' ? `콕바 끊김 · 대기 ${Number(LK.queue || 0)}` : st === 'mismatch' ? MISMATCH_T(k.why) : '콕바 ' + st;
-  b.title = st === 'up' ? `콕바 수신기 :${k.port} 판 ${k.version || '?'} — 앱 문의는 「콕바 받은 칸」 으로` : st === 'down' ? `콕바 수신기가 꺼져 있다 — Atelier 채팅 문의 ${Number(LK.queue || 0)}건이 켜지면 넘어간다${k.why ? ' (' + k.why + ')' : ''}` : st === 'mismatch' ? `수신기 :${k.port} 와 넘기기를 멈췄다 — ${MISMATCH_T(k.why)} (${k.why || '?'})` : (k.why || '');
+  const stuck = (LK.outbox || []).find((o) => o.last_error);   // 못 보낸 문의가 있으면 막힌 이유를 단추 설명에 (A07)
+  b.title = st === 'up' ? `콕바 수신기 :${k.port} 판 ${k.version || '?'} — 앱 문의는 「콕바 받은 칸」 으로${stuck ? ` · 못 보낸 문의 ${Number(LK.queue || 0)}건 — ${stuck.last_error}` : ''}` : st === 'down' ? `콕바 수신기가 꺼져 있다 — Atelier 채팅 문의 ${Number(LK.queue || 0)}건이 켜지면 넘어간다${k.why ? ' (' + k.why + ')' : ''}` : st === 'mismatch' ? `수신기 :${k.port} 와 넘기기를 멈췄다 — ${MISMATCH_T(k.why)} (${k.why || '?'})` : (k.why || '');
   if (st === 'mismatch') { const fix = MISMATCH_FIX(k.why, k.project); inf.hidden = false; inf.title = fix; inf.setAttribute('aria-label', fix); }
   cp.hidden = !['old', 'new'].includes(k.compat);
   cp.textContent = k.compat === 'old' ? '콕바 판 옛것 — 기본만' : k.compat === 'new' ? '콕바 판 새것 — 기본만' : '';
@@ -856,7 +865,7 @@ const sendFollow = async (ta) => {
   const ctx = c ? { id: c.id, title: c.title, url: c.open || c.url } : null;
   ta.disabled = true;
   const ok = await window.KokbarChat.send(`[이어서 ${ta.dataset.fu}] ${v}`, { kind: '질문', ctx });
-  ta.disabled = false; if (ok) ta.value = '';
+  ta.disabled = false; if (ok) ta.value = ''; else uiErr('chat-send-fail');
 };
 $('#list').addEventListener('keydown', (e) => { const ta = e.target.closest?.('textarea[data-fu]'); if (ta && e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendFollow(ta); } });
 /* ── 보드 — 트렐로처럼 진행 단계를 왼쪽 → 오른쪽 칸으로 (2026-09-30 요청, Atlas 보드의 규칙: 상태가 카드를 옮긴다 · 색 = 하는 중 금 · 사람이 필요함 진한 주황 · 확인 대기 옅은 주황).
@@ -965,15 +974,17 @@ $('#list').addEventListener('click', (e) => {
     const id = pk.closest('details').dataset.id, c = byId(id), P = props[id]; if (!P || !chatOr()) return;
     const ctx = { id, title: c.title, url: c.open || c.url };
     if (pk.dataset.pick) { const x = P.options.find((o) => o.key === pk.dataset.pick);
-      window.KokbarChat.open(ctx); window.KokbarChat.send(`제안 ${x.key}「${x.title}」로 진행해 줘.`, { kind: '요청', ctx });
-      // 고른 안을 바로 적고 카드를 「진행 중」 으로 옮긴다
-      P.chosen = x.key; state[id] = { state: '처리중', by: '사람', at: '', note: `제안 ${x.key} 로 진행` };
-      postJson('/cards/' + encodeURIComponent(id) + '/choose', { key: x.key }).catch(() => {});
-      movedTo(id, 'doing'); return; }
+      // 허브가 고른 안을 받은 뒤에만 세션에 보내고 카드를 「진행 중」 으로 옮긴다 — 못 받았으면 되돌리고 알린다 (A16)
+      postJson('/cards/' + encodeURIComponent(id) + '/choose', { key: x.key }).then((r) => { if (!r.ok) throw new Error('choose ' + r.status);
+        window.KokbarChat.open(ctx); window.KokbarChat.send(`제안 ${x.key}「${x.title}」로 진행해 줘.`, { kind: '요청', ctx });
+        P.chosen = x.key; state[id] = { state: '처리중', by: '사람', at: '', note: `제안 ${x.key} 로 진행` };
+        movedTo(id, 'doing'); })
+        .catch(() => { uiErr('choose-fail'); flash('고른 안을 저장하지 못했다 — 세션에도 보내지 않았다. 잠시 뒤 다시 눌러 줘'); });
+      return; }
     if (pk.dataset.about) { const x = P.options.find((o) => o.key === pk.dataset.about); window.KokbarChat.open(ctx);
       const ta = document.querySelector('.kbc textarea'); if (ta) { ta.value = `제안 ${x.key}「${x.title}」에 대해 — `; ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); } return; }
     const own = pk.closest('.prop').querySelector('[data-own]'); const v = own.value.trim(); if (!v) return own.focus();
-    window.KokbarChat.open(ctx); window.KokbarChat.send(`제안에 대한 내 의견: ${v}`, { kind: '질문', ctx }).then((ok) => { if (ok) own.value = ''; }); return;
+    window.KokbarChat.open(ctx); window.KokbarChat.send(`제안에 대한 내 의견: ${v}`, { kind: '질문', ctx }).then((ok) => { if (ok) own.value = ''; else uiErr('chat-send-fail'); }); return;
   }
   const rc = t.closest('[data-recheck]');
   if (rc) { const id = rc.closest('details').dataset.id, c = byId(id), ctx = { id, title: c.title, url: c.open || c.url };
@@ -1026,6 +1037,7 @@ const sendCard = async (id, kind) => {
   if (kind === '질문') { window.KokbarChat.open(ctx); return; }
   window.KokbarChat.open(ctx);
   const ok = await window.KokbarChat.send(text, { kind, ctx });
+  if (!ok) uiErr('chat-send-fail');
   if (ok && !['확인대기', '완료'].includes(state[id]?.state)) setState(id, '처리중', '세션에 보냄').then((r) => r.json()).then((j) => { state[id] = j.state; if (['decide', 'check', 'wait', 'mine'].includes(sel.f)) movedTo(id, 'doing'); else drawListKeep(); }).catch(() => {});
 };
 /* 카드가 다른 진행 단계로 옮겨 갔을 때 — 목록을 다시 그리고, 옮겨 간 탭으로 가는 단추를 잠깐 띄운다 */
@@ -1448,7 +1460,11 @@ const restore = () => {
 let lastAct = 0; ['pointerdown', 'keydown', 'wheel'].forEach((ev) => addEventListener(ev, () => lastAct = Date.now(), { passive: true, capture: true }));
 const busy = () => document.activeElement?.closest?.('input,textarea,select') || document.querySelector('.kbc textarea')?.value.trim();
 /* ── 시작 — 자료 → 그리기 → 콕바(채팅 · 통로) ── */
-load().then(() => {
+let loadTries = 0;
+const retryLoad = () => { loadTries++; const wait = Math.min(15000, 3000 * loadTries); const m = $('#list');
+  if (m) m.innerHTML += `<p class="empty" id="retryNote">${Math.round(wait / 1000)}초 뒤 다시 읽는다 (${loadTries}번째)</p>`;
+  setTimeout(() => { uiErr('retry'); startApp(); }, wait); };
+const startApp = () => load().then(() => {
   const c = readHash(); if (sel.node !== 'home' && sel.node !== 'all') openPath(sel.node);   // 처음 열 때는 고른 묶음도 펼친다
   drawNav(); drawList();
   if (!restore() && c) focusCard(c);
@@ -1469,7 +1485,10 @@ load().then(() => {
     document.head.append(s); };
   tryBar(0);
   setTimeout(() => { if (!window.KokbarChat) chatGone = true; connect(); }, 4000);   // 콕바가 끝내 안 붙으면(끈 설정 등) 혼자 받는다
-}).catch((e) => { $('#list').innerHTML = `<p class="empty">자료를 못 읽었다 — ${esc(e.message)} · kb serve 가 켜져 있는지, 보드 이름(${esc(BOARD)})이 설정과 같은지 본다</p>`; });
+}).catch((e) => { if (D) { try { console.error(e); } catch (x) {} return; }   // 자료는 읽혔고 그 뒤 그리기가 막힌 것 — 다시 읽어도 같다
+  $('#list').innerHTML = `<p class="empty">자료를 못 읽었다 — ${esc(e.message)} · kb serve 가 켜져 있는지, 보드 이름(${esc(BOARD)})이 설정과 같은지 본다</p>`;
+  uiErr('data-load-fail'); retryLoad(); });
+startApp();
 /* 회귀표(.tmp/atelier-release/regress/forge-regress.mjs · 관리자 앱 atelier-regress.mjs restTests 와 같은 칸)가 읽기만 하는 창구 — 그리기 함수를 직접 불러 본다. 저장은 하지 않는다 */
 window.__wbt = Object.freeze({ cardHtml, tidyTitle, tidyWhy, tidyCalc, cards: () => D?.cards || [] });
 })();

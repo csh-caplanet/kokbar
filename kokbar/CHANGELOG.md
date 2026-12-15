@@ -1,4 +1,26 @@
-## 1.0.44 — 2026-12-04
+## 1.0.46 — 2026-12-15
+
+1.0.46 — 진단 기록(/trace) · 토큰과 계정 기록(/usage), 연결이 끊긴 까닭 표시 (2026-12-14, csh 「로그도 받을 수 있게」 「어떤 계정이랑 토큰 … 기록 하게 해줘」 「이번 버전에 넣는걸로」)
+
+0. 기능
+- 진단 기록: 문의가 막대 → 수신기 → 답까지 어디서 멈췄는지를 <문의 폴더>/trace/YYYY-MM-DD.jsonl 에 남긴다. 화면 GET /trace, 명령 kokbar trace. 글 · 입력값 · 쿼리 · 이메일은 남기지 않는다. 하루 5MB · 14일. 끄기 --trace off · KOKBAR_TRACE=off · [serve] trace = false. 쓰는 법 docs/trace.md
+- 토큰 · 계정 기록: 이 컴퓨터의 Claude · Codex 대화 기록을 읽기만 해서 문의별 · 계정별 · 날짜별 토큰을 <문의 폴더>/usage/ 에 남긴다. 화면 GET /usage, 명령 kokbar usage. 계정은 이메일 @ 앞부분만(Codex 는 codex-xxxx). 문의별 숫자는 어림값, 돈과 남은 한도는 보여 주지 않는다. 90일. 끄기 --usage off · KOKBAR_USAGE=off. 쓰는 법 docs/usage.md
+- 형식 정본 FORMATS.md · formats/ (trace · usage Schema)
+
+0-1. 고침
+- 막대: 연결이 끊기면 까닭(허용 목록에 없음 · 응답하지 않음)을 연결 로그와 안내에 보인다. 같은 줄을 연달아 쌓지 않고, 끊긴 동안 /ping 을 30초에 12번 안으로 줄인다
+- 막대: /history 만 실패할 때 연결 끊김으로 보이던 것을 「기록 읽기 실패」 로 나눔
+- 기록 파일을 못 읽을 때 0건으로 보이던 것을 「읽기 실패」 로 보인다
+
+- 기록 잠금: 강제 종료된 프로세스가 남긴 잠금을 여럿이 같이 깨면 토큰 합계가 두 배로 적히던 것, 빈 잠금 파일 · 읽을 수 없는 잠금에서 겹치거나 멈추던 것을 고침 (발행 전에 찾음)
+
+0-2. 검토 — codex · claude 모두 GO (.tmp/forge-suite/gate8/verdict.md, 잠금은 .tmp/forge-suite/rel46/lock/codex3.md)
+- 알려진 것: 잠금을 3초 넘게 쥔 프로세스가 강제 종료되면 그때 기다리던 쪽은 최대 5초 뒤 이번 시도를 포기하고 다음 시도에 이어 한다. 드물게 .lock.x.break-… 파일이 하나 남을 수 있다
+
+1.0.45 — Python 3.11 에서 수신기가 안 켜지던 것 고침 (2026-12-08, 공개 저장소 CI 에서 찾음)
+
+- receiver.py READY 줄의 f-string 안에 바깥과 같은 따옴표를 써서 3.12 에서만 돌았다(3.11 SyntaxError) → 허용 목록 글을 밖에서 만든다. 출력 바이트는 같다
+- 시험: test_release 는 compat 폴더가 있을 때만 compat 사본을 기대(배포판은 compat 을 뺀다). 3.11 로 전체 .py 구문 검사 통과
 
 1.0.44 — Atelier 연동: 콕바만 · Atelier 만 · 둘 다(kb up) 세 모드, 서로 찾기 · 카드 칩 · 연동 판(LINK) (2026-12-04, csh 「콕바랑 아틀리에 버전별 관리 · 연동 · git 에 올려 남이 받아 쓰게」)
 

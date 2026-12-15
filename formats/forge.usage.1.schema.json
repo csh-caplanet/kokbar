@@ -1,0 +1,80 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "forge.usage.1.schema.json",
+  "title": "forge.usage v1 — 토큰 · 계정 기록 한 줄",
+  "description": "<기록 폴더>/usage/YYYY-MM-DD.jsonl 의 한 줄 = 한 세션 · 한 모델 · 한 계정의 호출 묶음. format 칸은 줄에 없다 — 판은 FORMATS.md 표에 있다. 읽는 쪽은 모르는 칸을 무시한다(v1 안에서는 추가만 있다). 대화 글 · 경로 · 이메일 · accountUuid 는 칸이 없다. 묶음 번호는 줄이 아니라 커서(batch)와 usage/intent.json 에 있다.",
+  "type": "object",
+  "required": [
+    "t",
+    "tool",
+    "acct",
+    "model",
+    "sid",
+    "n",
+    "in",
+    "cw",
+    "cr",
+    "out"
+  ],
+  "properties": {
+    "t": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "호출 시각, 밀리초"
+    },
+    "tool": {
+      "enum": [
+        "claude",
+        "codex"
+      ]
+    },
+    "acct": {
+      "type": "string",
+      "pattern": "^([0-9a-f]{16})?$",
+      "description": "계정의 안정된 짧은 키 = 고유번호를 해시한 16자(이름이 아니다 — 이메일 · 고유번호 원문은 어디에도 없다). 모르면 빈 문자열. 보여 줄 이름(이메일 앞부분 · 같으면 이름#xxxx · 모르면 claude-xxxx · codex-xxxx · 미확인)은 읽을 때 usage/cursor.json 의 accts 표에서 붙인다"
+    },
+    "model": {
+      "type": "string",
+      "maxLength": 80
+    },
+    "sid": {
+      "type": "string",
+      "maxLength": 16,
+      "description": "세션 id 앞 8자"
+    },
+    "sub": {
+      "type": "boolean",
+      "description": "작업자(서브에이전트) 호출"
+    },
+    "ask": {
+      "type": "string",
+      "maxLength": 40,
+      "description": "붙은 문의 id — 못 붙인 호출은 칸이 없다"
+    },
+    "n": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "묶은 호출 수"
+    },
+    "in": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "새 입력 토큰(캐시 아닌 것) — 문의 읽기"
+    },
+    "cw": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "캐시에 저장"
+    },
+    "cr": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "캐시에서 다시 읽음"
+    },
+    "out": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "출력 토큰 — 답변 쓰기"
+    }
+  }
+}

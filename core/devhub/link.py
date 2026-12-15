@@ -187,13 +187,30 @@ def read_kokbar_ask(folder, ask_id):
     return None
 
 
+_META_LINE = re.compile(r'^(화면|주소|종류|출처|너비|모달|선택|짚은 곳|화면 사진|결과|카드)\s*:')
+
+
+def _free_text(ask):
+    """asks.md 한 건의 raw 에서 양식 줄(화면: · 주소: · 짚은 곳: …)과 그 들여쓴 이어짐을 빼고 남은 글."""
+    out, skip = [], False
+    for ln in str(ask.get('raw') or '').splitlines():
+        if _META_LINE.match(ln):
+            skip = True
+            continue
+        if skip and ln[:1] in (' ', '\t'):
+            continue
+        skip = False
+        out.append(ln)
+    return '\n'.join(out).strip()
+
+
 def card_from_ask(ask, type_='defect', inbox=False):
     """콕바 문의 한 건(asks_md.parse_asks 의 한 항목) → Atelier 카드.
     inbox=True  — 「콕바 받은 칸」 카드: kind 'inbox' · type 'inbox' (결함 · 결정 수에 안 센다, 상태는 없음 = 새로)
     inbox=False — 「카드로 올리기」: type defect(kind real · status open) 또는 decision(kind real · status ask = 결정 필요)."""
     if not inbox and type_ not in CARD_TYPES:
         raise ValueError(f'type 은 {" · ".join(CARD_TYPES)}')
-    req = (ask.get('request') or '').strip()
+    req = (ask.get('request') or '').strip() or _free_text(ask)      # 「요청:」 줄이 없는 글도 첫 줄 · 본문을 살린다 (A18)
     first = next((ln.strip() for ln in req.splitlines() if ln.strip()), '') or ask.get('screen') or ask['id']
     card = {
         'id': card_id_for(ask['id']),

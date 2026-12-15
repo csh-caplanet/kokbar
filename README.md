@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/csh-caplanet/kokbar/actions/workflows/ci.yml/badge.svg)](https://github.com/csh-caplanet/kokbar/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![Python](https://img.shields.io/badge/python-3.8%2B%20kokbar%20%C2%B7%203.11%2B%20Atelier%2C%20kokjip-blue.svg)](#install)
+[![Python](https://img.shields.io/badge/python-3.11%2B-blue.svg)](#install)
 
 **Point at the spot on a web page, add a picture, write one line — the request lands where it gets fixed.**
 
@@ -17,12 +17,13 @@
 One line each, no dependencies ([uv](https://docs.astral.sh/uv/) or [pipx](https://pipx.pypa.io/)):
 
 ```sh
-uvx --from "git+https://github.com/csh-caplanet/kokbar#subdirectory=kokbar" kokbar init
-uv tool install "git+https://github.com/csh-caplanet/kokbar#subdirectory=atelier"   # command: atelier
+uvx --from "git+https://github.com/csh-caplanet/kokbar#subdirectory=kokbar" kokbar version
 pipx install "git+https://github.com/csh-caplanet/kokbar#subdirectory=kokjip"       # command: kokjip
 ```
 
-Pin a release with `@kokbar-v1.0.17`, `@atelier-v0.1.0` or `@kokjip-v0.1.0` before `#subdirectory`. Or clone and run `<tool>/bin/<tool>` — nothing to install.
+Pin a release with `@kokbar-v1.0.17` or `@kokjip-v0.1.0` before `#subdirectory`. Or clone and run `<tool>/bin/<tool>` — nothing to install.
+
+**Atelier has no package to install.** Clone this repo and run `bin/kb` (Python 3.11+, standard library only): `git clone https://github.com/csh-caplanet/kokbar && cd <your project> && <clone>/bin/kb init --project <name> --origin <your dev page origin>`, then `<clone>/bin/kb serve`.
 
 - **macOS and Linux** are supported. **Windows: use WSL2** — run the tools and your app inside WSL and open `http://localhost:<port>` in the Windows browser.
 - **Browser-based Codespaces / Gitpod are not supported** (the page is not on `localhost`); connect from desktop VS Code with port forwarding instead.
@@ -67,9 +68,9 @@ The assistant reads [AGENTS.md](AGENTS.md), detects your stack (HTML, React, Nex
 
 | Tool | 3 steps |
 |---|---|
-| kokbar | `kokbar/bin/kokbar init --dir <app>` → `kokbar/bin/kokbar serve` → open your dev page |
+| kokbar | `kokbar/bin/kokbar snippet html` (paste the printed block into your dev page) → `kokbar/bin/kokbar serve` → open your dev page |
 | kokjip | `kokjip/bin/kokjip init` → set `origins`, `send_to`, secrets in env → `kokjip serve` behind HTTPS, add the `<script>` line |
-| Atelier | `atelier/bin/atelier init --dir <project>` → list card sources in `.devtools/config.toml` → `atelier serve` |
+| Atelier | in your project folder: `<clone>/bin/kb init --project <name> --origin <your dev page origin>` → set `[atelier] source` in `.devtools/config.toml` → `<clone>/bin/kb serve` → open the printed `READY http://127.0.0.1:<port>` |
 
 Each folder's README has details.
 

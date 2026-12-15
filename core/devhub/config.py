@@ -45,6 +45,7 @@ DEFAULTS = {
         'transport': 'auto',  # auto = sse → longpoll → poll
         'poll_ms': 3000,
         'ping_s': 15,
+        'max_streams': 64,    # 동시 SSE 연결 수 (넘으면 503 sse-cap)
     },
     'session': {
         'consumers': ['claude', 'codex'],
@@ -54,6 +55,8 @@ DEFAULTS = {
         'enabled': False,
         'who': 'me',              # 화면에서 사람이 한 일 · 장부 「직접」 종류의 보이는 이름 (키는 옛 기록 호환으로 csh 그대로)
         'codex_profile': '',      # kb vote --codex 의 codex 프로필 (비우면 -p 없이)
+        'trace': True,            # 진단 기록 (data/trace/YYYY-MM-DD.jsonl) — false 면 쓰지도 · 받지도 않는다 (2026-12-11)
+        'trace_keep': 14,         # 진단 기록 보관 일수 1~365
         # 콕바 ↔ Atelier 연동 (2026-12-04). kokbar = auto(프로젝트 폴더에서 위로 kokbar.toml) · off · <kokbar.toml 또는 문의 폴더>
         # auto_cards = 콕바 문의를 「받은 칸」 카드로 자동으로 올릴 범위 — inbox(기본) · request · all · off
         'link': {
@@ -201,6 +204,12 @@ class Config:
             self.warnings.append(f'atelier.link.kokbar 가 가리키는 곳이 없다: {self.resolve(kb)} (콕바 연동 없이 돈다)')
         if lk.get('auto_cards') not in LINK_AUTO_CARDS:
             raise ConfigError(f'atelier.link.auto_cards 는 {" · ".join(LINK_AUTO_CARDS)} 중 하나: {lk.get("auto_cards")!r}')
+        at = self.section('atelier')
+        if not isinstance(at.get('trace'), bool):
+            raise ConfigError(f'atelier.trace 는 true · false: {at.get("trace")!r}')
+        tk = at.get('trace_keep')
+        if isinstance(tk, bool) or not isinstance(tk, int) or not 1 <= tk <= 365:
+            raise ConfigError(f'atelier.trace_keep 은 1~365 사이 정수: {tk!r}')
         for k in lk:
             if k not in DEFAULTS['atelier']['link']:
                 self.warnings.append(f'모르는 설정 키: atelier.link.{k} (무시)')

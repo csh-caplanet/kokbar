@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>콕바 진단 기록</title>
+<link rel="icon" href="data:,">
+<style>
+:root { --bg:#f6f4ef; --surface:#fff; --ink:#1d1f24; --mute:#6b6f7a; --accent:#9a7432; --line:#e2ddd2; --ok:#2f7d4a; --bad:#c0392b; --unk:#9aa0ab; --warn:#b7791f; --ver:#6b4fa0; color-scheme: light; }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 300 15px/1.6 "IBM Plex Sans KR", -apple-system, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif; }
+header { position: sticky; top: 0; z-index: 1; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; padding: 12px 20px; background: var(--surface); border-bottom: 1px solid var(--line); }
+h1 { margin: 0; font: 600 18px/1.3 "Hahmlet", "AppleMyungjo", serif; min-width: 0; overflow-wrap: anywhere; }
+h2 { margin: 0 0 8px; font: 600 15px/1.3 "Hahmlet", "AppleMyungjo", serif; }
+.mute { color: var(--mute); font-size: 13px; }
+.tools { margin-left: auto; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; min-width: 0; }
+select, button { background: transparent; color: var(--ink); border: 1px solid var(--line); border-radius: 8px; padding: 5px 10px; font: inherit; font-size: 14px; cursor: pointer; max-width: 100%; }
+select:focus-visible, button:focus-visible, summary:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+main { max-width: 1200px; margin: 0 auto; padding: 16px; display: grid; gap: 14px; }
+section { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; min-width: 0; }
+.off { color: var(--bad); }
+.sum { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; }
+.sum div { border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; min-width: 0; }
+.sum b { display: block; font: 600 22px/1.2 "Hahmlet", serif; }
+.sum .bad { border-color: var(--bad); } .sum .bad b { color: var(--bad); }
+.band { display: flex; height: 34px; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+.band button { flex: 1 1 0; min-width: 0; padding: 0; border: 0; border-radius: 0; background: #efece4; position: relative; }
+.band button.on { outline: 2px solid var(--accent); outline-offset: -2px; }
+.band i { position: absolute; left: 0; right: 0; height: 33%; }
+.band .l-conn { top: 0; } .band .l-ver { top: 33%; } .band .l-rej { top: 66%; }
+.c-ok { background: var(--ok); } .c-bad { background: var(--bad); } .c-warn { background: var(--warn); } .c-ver { background: var(--ver); } .c-unk { background: var(--unk); }
+.axis { display: flex; justify-content: space-between; color: var(--mute); font-size: 11px; }
+.legend { display: flex; gap: 12px; flex-wrap: wrap; font-size: 13px; color: var(--mute); margin-top: 6px; }
+details { border-bottom: 1px solid var(--line); }
+details summary { cursor: pointer; padding: 5px 2px; font-size: 14px; overflow-wrap: anywhere; }
+.pill { display: inline-block; border-radius: 10px; padding: 0 8px; font-size: 12px; color: #fff; background: var(--unk); }
+.pill.done { background: var(--ok); } .pill.answered { background: var(--ok); } .pill.failed { background: var(--bad); } .pill.stuck { background: var(--warn); }
+.wf { display: grid; grid-template-columns: minmax(70px, 130px) 1fr minmax(60px, 100px); gap: 4px 8px; align-items: center; font-size: 13px; padding: 6px 0; }
+.wf .lab { overflow-wrap: anywhere; } .wf .ms { text-align: right; color: var(--mute); }
+.track { position: relative; height: 14px; background: #efece4; border-radius: 3px; }
+.track i { position: absolute; top: 0; bottom: 0; min-width: 4px; border-radius: 3px; }
+.why { font: 12px/1.4 ui-monospace, Menlo, monospace; color: var(--mute); overflow-wrap: anywhere; }
+table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 13px; }
+th, td { text-align: left; padding: 4px 6px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; vertical-align: top; }
+th { color: var(--mute); font-weight: 400; font-size: 12px; }
+td.dot { width: 22px; }
+.dot i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; }
+.more { margin-top: 8px; }
+@media (max-width: 768px) { header { padding: 10px 12px; } main { padding: 10px; } .tools { margin-left: 0; } .hide-s { display: none; } .wf { grid-template-columns: 70px 1fr 56px; } }
+</style>
+</head>
+<body>
+<header>
+  <h1 id="title">콕바 진단 기록</h1>
+  <span class="mute" id="state"></span>
+  <div class="tools">
+    <label class="mute">날짜 <select id="day" aria-label="날짜"></select></label>
+    <label class="mute"><input type="checkbox" id="errors"> 어긋난 것만</label>
+    <label class="mute" id="mergeBox" hidden><input type="checkbox" id="merge"> 콕바 기록 같이 보기</label>
+    <button type="button" id="reload">새로 읽기</button>
+  </div>
+</header>
+<main>
+  <section id="tr-bad" aria-labelledby="h-bad"><h2 id="h-bad">어긋남</h2><div class="sum" id="sum"></div></section>
+  <section id="tr-time" aria-labelledby="h-time"><h2 id="h-time">하루 띠 — 연결 · 버전 · 거절</h2><div id="band"></div></section>
+  <section id="tr-asks" aria-labelledby="h-asks"><h2 id="h-asks">문의별 흐름</h2><div id="asks"></div></section>
+  <section id="tr-list" aria-labelledby="h-list"><h2 id="h-list">낱건 — 최신부터</h2><div id="list"></div><button type="button" class="more" id="more" hidden>더 보기</button></section>
+</main>
+<script>
+(function () {
+  'use strict';
+  var BASE = location.pathname.replace(/\/+$/, '');   // /trace · /__at/trace — 자료는 같은 주소 + /data
+  var st = { day: '', errors: false, at: '', id: '', merge: false, page: 1, n: 0 };
+  function $(id) { return document.getElementById(id); }
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  var STAGE = { 'send.ok': '막대 보냄', 'send.fail': '막대 보냄', 'ask.recv': '수신기 받음', 'ask.dup': '수신기 받음', 'forge.recv': '수신기 받음', 'ask.reject': '수신기 받음',
+    'note.say': '답', 'ask.done': '완료', 'ask.stuck': '멈춤', 'link.send': '연동 보냄', 'link.drop': '연동 버림', 'link.inbox': '연동 받음' };
+  var STATE = { done: '완료', answered: '답함', waiting: '기다림', stuck: '멈춤', failed: '못 받음' };
+  function cls(x) { return x.ok === true ? 'c-ok' : x.ok === false ? 'c-bad' : 'c-unk'; }   // 성공 · 실패 · 미정
+  function res(x) { return x.ok === true ? '성공' : x.ok === false ? '실패' : '미정'; }
+  function hms(ms) { var d = new Date(ms); return ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2) + ':' + ('0' + d.getSeconds()).slice(-2); }
+  function dur(ms) { return ms < 1000 ? ms + 'ms' : ms < 60000 ? (ms / 1000).toFixed(1) + 's' : Math.round(ms / 60000) + '분'; }
+  function q(page) {
+    var s = BASE + '/data?day=' + encodeURIComponent(st.day) + '&page=' + page;
+    if (st.errors) s += '&errors=1';
+    if (st.at) s += '&at=' + encodeURIComponent(st.at);
+    if (st.id) s += '&id=' + encodeURIComponent(st.id);
+    if (st.merge) s += '&with=kokbar';
+    if (page > 1 && st.n) s += '&n=' + st.n;
+    return s;
+  }
+  function sum(d) {
+    var s = d.summary, failed = d.asks.filter(function (a) { return a.state === 'failed'; }).length;
+    var cells = [['멈춘 문의', s.stuck], ['못 받은 문의', failed], ['거절', s.rejects], ['연결 끊김', s.conn_down], ['보내기 실패', s.send_fail], ['판 어긋남', s.mismatch], ['오류', s.errors]];
+    return cells.map(function (c) { return '<div class="' + (c[1] ? 'bad' : '') + '"><b>' + c[1] + '</b><span class="mute">' + c[0] + '</span></div>'; }).join('') +
+      '<div><b>' + s.asks + '</b><span class="mute">문의 · 완료 ' + s.done + '</span></div>' +
+      (s.origin ? '<p style="grid-column:1/-1;color:var(--bad);margin:4px 0">허용 안 된 화면에서 온 요청 ' + s.origin + '건 — kokbar.toml allow-origin 에 넣으세요</p>' : '');
+  }
+  function band(d) {
+    var cells = d.strip.map(function (b, i) {
+      var l = function (n, bad, c) { return n ? '<i class="' + c + ' ' + (bad ? (c === 'l-ver' ? 'c-ver' : 'c-bad') : 'c-ok') + '"></i>' : ''; };
+      var title = b.at + ' — 연결 ' + b.conn + (b.conn_bad ? '(어긋남 ' + b.conn_bad + ')' : '') + ' · 버전 ' + b.ver + (b.ver_bad ? '(어긋남 ' + b.ver_bad + ')' : '') + ' · 거절 ' + b.rej + ' · 문의 ' + b.ask;
+      return '<button type="button" data-at="' + esc(b.at) + '"' + (st.at === b.at ? ' class="on"' : '') + ' title="' + esc(title) + '" aria-label="' + esc(title) + '">' +
+        l(b.conn, b.conn_bad, 'l-conn') + l(b.ver, b.ver_bad, 'l-ver') + (b.rej ? '<i class="l-rej c-bad"></i>' : '') + '</button>';
+    }).join('');
+    return '<div class="band" role="group" aria-label="10분 칸 144개">' + cells + '</div><div class="axis"><span>00</span><span>06</span><span>12</span><span>18</span><span>24</span></div>' +
+      '<div class="legend"><span>위 줄 연결</span><span>가운데 줄 버전 (보라 = 판 어긋남)</span><span>아래 줄 거절</span><span>칸을 누르면 그 시각 ±10분 낱건만 ' + (st.at ? '(지금 ' + esc(st.at) + ' — 다시 누르면 풀림)' : '') + '</span></div>';
+  }
+  function waterfall(a) {
+    var t0 = a.first, span = Math.max(1, a.steps[a.steps.length - 1].t - t0);
+    return '<div class="wf">' + a.steps.map(function (s, i) {
+      var next = i + 1 < a.steps.length ? a.steps[i + 1].t : s.t, left = (s.t - t0) / span * 100, w = Math.max(0.8, (next - s.t) / span * 100);
+      var gap = i + 1 < a.steps.length ? '+' + dur(next - s.t) : (s.ms != null ? dur(s.ms) : '');
+      return '<div class="lab">' + esc(STAGE[s.ev] || s.ev) + '<span class="why"> ' + esc(s.ev) + '</span></div>' +
+        '<div><div class="track" title="' + esc(hms(s.t) + ' ' + res(s)) + '"><i class="' + cls(s) + '" style="left:' + left.toFixed(2) + '%;width:' + Math.min(w, 100 - left).toFixed(2) + '%"></i></div>' +
+        '<span class="why">' + res(s) + (s.st != null ? ' · ' + s.st : '') + (s.why ? ' · ' + esc(s.why) : '') + '</span></div><div class="ms">' + esc(gap) + '</div>';
+    }).join('') + '</div>';
+  }
+  function asks(d) {
+    if (!d.asks.length) return '<p class="mute">문의 흐름이 없다.</p>';
+    return d.asks.map(function (a) {
+      return '<details' + (a.state === 'failed' || a.state === 'stuck' ? ' open' : '') + '><summary><span class="pill ' + esc(a.state) + '">' + esc(STATE[a.state] || a.state) + '</span> ' + esc(a.id || a.cid) +
+        ' <span class="mute">' + esc(hms(a.first)) + ' · ' + esc(dur(a.last - a.first)) + ' · 단계 ' + a.steps.length + '</span></summary>' + waterfall(a) + '</details>';
+    }).join('');
+  }
+  function row(r) {
+    var t = r.bt != null ? r.bt : r.t;
+    return '<tr><td class="dot"><i class="' + cls(r) + '" title="' + esc(res(r)) + '"></i></td><td>' + esc(hms(t)) + '</td><td>' + esc(r.src) + '</td><td>' + esc(r.ev) + '</td><td class="hide-s">' + esc(r.id || r.cid || '') +
+      '</td><td>' + esc((r.st != null ? r.st + ' ' : '') + (r.why || '') + (r.n ? ' ×' + r.n : '')) + '</td></tr>';
+  }
+  function table(items) { return '<table><thead><tr><th class="dot"></th><th>시각</th><th>출처</th><th>사건</th><th class="hide-s">문의</th><th>결과</th></tr></thead><tbody>' + items.map(row).join('') + '</tbody></table>'; }
+  function render(d, append) {
+    st.day = d.day; st.page = d.page;
+    if (!append) st.n = d.total;
+    var dl = d.days.indexOf(d.day) < 0 ? [d.day].concat(d.days) : d.days;
+    $('day').innerHTML = dl.map(function (x) { return '<option value="' + esc(x) + '"' + (x === d.day ? ' selected' : '') + '>' + esc(x) + '</option>'; }).join('');
+    $('title').textContent = d.project ? '콕바 진단 기록 — ' + d.project : '콕바 진단 기록';
+    document.title = $('title').textContent;
+    $('mergeBox').hidden = !d.can_merge;
+    $('state').className = d.trace ? 'mute' : 'mute off';
+    var bad = d.ok === false || d.read === 'unreadable';   // 기록 파일을 읽지 못한 응답 — 0건을 정상처럼 보이지 않는다
+    $('state').className = bad ? 'mute off' : $('state').className;
+    $('state').textContent = bad ? '읽기 실패 — 기록 파일을 읽지 못했다 (권한 · 파일 확인) · 서버 ' + d.server
+      : (d.trace ? '받는 중' : '꺼짐 (--trace off)') + ' · 문의 ' + d.summary.asks + ' · 서버 ' + d.server + (d.merge_why ? ' · ' + d.merge_why : '');
+    $('sum').innerHTML = sum(d);
+    $('band').innerHTML = band(d);
+    $('asks').innerHTML = asks(d);
+    if (append) $('list').querySelector('tbody').insertAdjacentHTML('beforeend', d.items.map(row).join(''));
+    else $('list').innerHTML = d.items.length ? table(d.items) : bad ? '<p class="mute">읽기 실패 — 이 날의 기록 파일을 읽지 못해 사건을 보여 줄 수 없다.</p>' : '<p class="mute">사건이 없다.</p>';
+    $('more').hidden = d.page >= d.page_count;
+  }
+  function load(page, append) {
+    return fetch(q(page || 1), { cache: 'no-store' }).then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+      .then(function (d) { render(d, append); })
+      .catch(function (e) { $('state').textContent = '읽지 못했다 — ' + e.message; });
+  }
+  $('day').addEventListener('change', function () { st.day = this.value; st.at = ''; load(1); });
+  $('errors').addEventListener('change', function () { st.errors = this.checked; load(1); });
+  $('merge').addEventListener('change', function () { st.merge = this.checked; load(1); });
+  $('reload').addEventListener('click', function () { load(1); });
+  $('more').addEventListener('click', function () { load(st.page + 1, true); });
+  $('band').addEventListener('click', function (e) {
+    var b = e.target.closest ? e.target.closest('button[data-at]') : null;
+    if (!b) return;
+    st.at = st.at === b.getAttribute('data-at') ? '' : b.getAttribute('data-at');
+    load(1);
+  });
+  load(1);
+})();
+</script>
+</body>
+</html>

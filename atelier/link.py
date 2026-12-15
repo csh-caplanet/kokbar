@@ -34,7 +34,15 @@ from urllib.parse import quote
 from devhub import asks_md
 from devhub import config as config_mod
 from devhub import link as core_link
-from devhub.store import Conflict, StoreError, now_utc, to_local
+
+trace_mod = sys.modules.get('atelier_trace')
+if trace_mod is None:
+    from importlib import util as _iu
+    _spec = _iu.spec_from_file_location('atelier_trace', Path(__file__).resolve().parent / 'trace.py')
+    trace_mod = _iu.module_from_spec(_spec)
+    sys.modules['atelier_trace'] = trace_mod
+    _spec.loader.exec_module(trace_mod)
+from devhub.store import Conflict, StoreError, now_utc, parse_ts as core_parse_ts, to_local
 
 CARD_LINKS = 'card-links.json'
 INBOX = 'link-inbox.jsonl'
@@ -46,6 +54,8 @@ HOSTPORT = re.compile(r'([A-Za-z0-9.\-\[\]:]+:\d{1,5})\s*$')
 END_KINDS = ('완료', '안 함')
 PERMANENT = (400, 404, 413)
 MAX_IMAGES_BYTES = 18 * 1024 * 1024
+STUCK_AFTER_S = 600            # 대기열에 이만큼 넘게 남으면 link.stuck 한 번
+IMAGE_TRIES = 3                # 사진을 못 읽으면 이 횟수까지 기다리고, 그다음엔 글만 보낸다
 
 
 def tick_seconds():
@@ -53,6 +63,13 @@ def tick_seconds():
         return max(0.05, float(os.environ.get('DEVTOOLS_LINK_TICK') or 1.0))
     except ValueError:
         return 1.0
+
+
+def _epoch(ts):
+    try:
+        return core_parse_ts(ts).timestamp()
+    except Exception:   # noqa: BLE001
+        return time.time()
 
 
 def _ver(p):
@@ -140,6 +157,10 @@ class Link:
         self._links_sig = None
         self._links_seq = None
         self._thread = None
+        self._fails = {}               # 일 이름 → 연속 실패 수 (sync.retry · recovered 용)
+        self._pair_pending = {}        # 콕바 문의 id → 카드 id — 짝 저장이 실패해 다시 해 볼 것 (P04)
+        self._stuck = set()            # link.stuck 을 이미 남긴 대기열 id
+        self.stuck_after = STUCK_AFTER_S
 
     @property
     def enabled(self):
@@ -162,10 +183,16 @@ class Link:
             queue = sum(1 for r in self.store.outbox_list() if r['kind'] == 'ask')
         except StoreError:
             queue = None
+        try:
+            outbox = [{'ask': (r.get('body') or {}).get('ask'), 'tries': int(r.get('tries') or 0), 'next_at': r.get('next_at') or '',
+                       'last_error': str(r.get('last_error') or '')[:120], 'created_at': r.get('created_at') or ''}
+                      for r in self.store.outbox_list() if r['kind'] == 'ask']
+        except StoreError:
+            outbox = []
         inbox_cards = sum(1 for c in self.store.cards(self.board) if str(c.get('id', '')).startswith(core_link.CARD_PREFIX) and c.get('inbox'))
         act = f'http://127.0.0.1:{k["port"]}/activity' if k['state'] == 'up' and 'activity' in (k['caps'] or []) else ''
         return {'ok': True, 'link': core_link.LINK, 'board': self.board, 'project': self.cfg.project, 'mode': self.mode,
-                'auto_cards': self.auto_cards, 'kokbar': k, 'queue': queue, 'inbox_cards': inbox_cards,
+                'auto_cards': self.auto_cards, 'kokbar': k, 'queue': queue, 'outbox': outbox, 'inbox_cards': inbox_cards,
                 'activity_url': act, 'inbox_url': f'http://127.0.0.1:{k["port"]}/inbox' if k['state'] == 'up' else ''}
 
     # ── 스레드 ──────────────────────────────────────────
@@ -182,6 +209,7 @@ class Link:
                     if self.app.stopping:
                         break
                     sys.stderr.write(f'atelier 연동 오류: {e!r}\n')
+                    self.at.trace.emit('rx.error', ok=False, why=trace_mod.why_word(e.__class__.__name__) or 'error')
                 self.wake.wait(every)
                 self.wake.clear()
         self._thread = threading.Thread(target=loop, name='atelier-link', daemon=True)
@@ -198,7 +226,10 @@ class Link:
             if self.kb['dir'] and self.kb['state'] in ('up', 'down'):
                 self.follow_events()
                 self.sync_files()
+            if self._pair_pending:
+                self.retry_pairs()
             self.flush_outbox()
+            self.stuck_check()
             self.apply_inbox()
             if self.kb['dir'] and self.kb['state'] in ('up', 'down'):
                 self.write_card_links()
@@ -213,10 +244,21 @@ class Link:
             try:
                 self.store.emit('link.state', 'link', {'kokbar': new, 'queue': self.store.outbox_count()}, 'link', 'kokbar', self.board)
                 self.app.bus.notify()
-            except StoreError:
-                pass
+            except StoreError as e:        # 화면이 연동 상태 바뀜을 못 받는다 — 삼키지 않고 남긴다 (P04)
+                self.at.trace.emit('sync.retry', ok=False, why='link-state-emit')
+                self.app.log(f'WARN 연동 상태 알림을 저장하지 못했다 ({e.__class__.__name__}) — 화면은 다음 새로 읽기에 알게 된다')
+            self.trace_state(new)
             self.app.log(f'LINK 콕바 {new["state"]}' + (f' · {new["why"]}' if new['why'] else '') +
                          (f' · 판 {new["version"]} ({new["compat"]})' if new['version'] else ''))
+
+    def trace_state(self, brief):
+        """연동 상태 바뀜 → 진단 기록 link.state (why: up · down-no-run · mismatch-project-empty · off-not-found …). 글 · 프로젝트 이름은 안 싣는다."""
+        st = brief['state']
+        w = str(brief.get('why') or '').split(' ')[0].rstrip(':')
+        w = trace_mod.why_word(w)
+        why = st if (not w or w == st) else f'{st}-{w}'
+        v = brief.get('version') if st in ('up', 'mismatch') else None
+        self.at.trace.emit('link.state', ok=st in ('up', 'off'), why=why[:40], v=v if isinstance(v, str) else None)
 
     def locate(self):
         if not self.enabled:
@@ -316,6 +358,18 @@ class Link:
                 pass
         return d / 'notes.jsonl'
 
+    def _fail(self, what, why, err=None):
+        """일이 실패했다 — 표시는 안 남기고 다음 주기에 다시. 기록은 2의 거듭제곱 번째만."""
+        n = self._fails.get(what, 0) + 1
+        self._fails[what] = n
+        if n & (n - 1) == 0:
+            self.at.trace.emit('sync.retry', ok=False, why=why, n=n)
+            self.app.log(f'WARN 연동 {what} 실패 {n}번째 — 다음 주기에 다시 ({err.__class__.__name__ if err else why})')
+
+    def _ok(self, what):
+        if self._fails.pop(what, 0):
+            self.at.trace.emit('sync.retry', ok=True, why='recovered')
+
     def sync_files(self, force=False):
         d = Path(self.kb['dir'])
         pa, pn = d / 'asks.md', self.notes_path()
@@ -327,8 +381,13 @@ class Link:
                 text = None
             if text is not None:
                 items = asks_md.parse_asks(text)
-                self._files['asks'] = va
-                self.on_asks(items, d)
+                try:
+                    self.on_asks(items, d)
+                except (StoreError, OSError) as e:             # 성공 뒤에만 표시 — 실패하면 다음 주기에 다시 (A02)
+                    self._fail('asks', 'asks', e)
+                else:
+                    self._files['asks'] = va
+                    self._ok('asks')
         if force or 'notes' not in self._files or vn != self._files['notes']:
             rows = []
             try:
@@ -343,8 +402,13 @@ class Link:
                         continue
                     if isinstance(r, dict) and r.get('id'):
                         rows.append(r)
-                self._files['notes'] = vn
-                self.on_notes(rows)
+                try:
+                    self.on_notes(rows)
+                except (StoreError, OSError) as e:
+                    self._fail('notes', getattr(e, 'why', None) or 'notes', e)
+                else:
+                    self._files['notes'] = vn
+                    self._ok('notes')
 
     # ── 3. 받은 칸 ──────────────────────────────────────
     def _cursor(self):
@@ -471,19 +535,33 @@ class Link:
             ln = by_k.get(str(r.get('ask') or ''))
             if not ln:
                 continue                                   # 짝이 생기면 그때 (다음 차례에 다시 본다)
-            self._seen_notes.add(nid)
-            if not self.once('nl-' + nid):
+            if self.seen('nl-' + nid):
+                self._seen_notes.add(nid)
                 continue
-            self.store.emit('note.linked', 'kokbar', {'note': r, 'kokbar_ask': ln['kokbar_ask'], 'atelier_ask': ln.get('atelier_ask'),
-                                                       'card': ln.get('card_id') or r.get('card') or None}, 'ask',
-                            ln.get('atelier_ask') or ln['kokbar_ask'], self.board)
+            # 일을 먼저 하고 표시는 맨 끝에 — 하다 실패하면 표시가 없어 다음 주기에 다시 한다 (A03). 끝내기는 같은 값이면 건너뛰어 다시 해도 같다.
+            try:
+                if ln.get('atelier_ask'):
+                    k = r.get('kind')
+                    if k in END_KINDS:
+                        self.end_atelier_ask(ln['atelier_ask'], r.get('text') or k, True)
+                    elif k == '질문':
+                        self.end_atelier_ask(ln['atelier_ask'], r.get('text') or '', False)
+            except (StoreError, OSError) as e:
+                self.at.trace.emit('note.link', ok=False, why='retry', id=ln.get('atelier_ask'))
+                e.why = 'notes'
+                raise
+            try:
+                self.store.emit('note.linked', 'kokbar', {'note': r, 'kokbar_ask': ln['kokbar_ask'], 'atelier_ask': ln.get('atelier_ask'),
+                                                           'card': ln.get('card_id') or r.get('card') or None}, 'ask',
+                                ln.get('atelier_ask') or ln['kokbar_ask'], self.board)
+            except (StoreError, OSError) as e:
+                self.at.trace.emit('note.link', ok=False, why='retry', id=ln.get('atelier_ask'))
+                e.why = 'emit'
+                raise
+            self.once('nl-' + nid)
+            self._seen_notes.add(nid)
+            self.at.trace.emit('note.link', ok=True, why='applied', id=ln.get('atelier_ask'))
             changed = True
-            if ln.get('atelier_ask'):
-                k = r.get('kind')
-                if k in END_KINDS:
-                    self.end_atelier_ask(ln['atelier_ask'], r.get('text') or k, True)
-                elif k == '질문':
-                    self.end_atelier_ask(ln['atelier_ask'], r.get('text') or '', False)
         if changed:
             self.app.bus.notify()
 
@@ -527,30 +605,74 @@ class Link:
                 continue
             self.send_one(row)
 
-    def _images(self, paths):
-        out, total = [], 0
+    def _images2(self, paths):
+        """→ (사진 data URL 목록, 못 읽은 수, 한도 넘어 뺀 수). 조용히 버리지 않고 세어서 돌려준다 (A05)."""
+        out, total, bad, over = [], 0, 0, 0
         for p in paths:
+            if over:
+                over += 1
+                continue
             try:
                 raw = Path(p).read_bytes()
             except OSError:
+                bad += 1
                 continue
             total += len(raw)
             if total > MAX_IMAGES_BYTES:
-                break
+                over += 1
+                continue
             mime = 'image/png' if raw[:8] == b'\x89PNG\r\n\x1a\n' else 'image/jpeg'
             out.append(f'data:{mime};base64,' + base64.b64encode(raw).decode())
-        return out
+        return out, bad, over
+
+    def _images(self, paths):
+        return self._images2(paths)[0]
+
+    def stuck_check(self):
+        """대기열에 오래 남은 문의 — link.stuck 을 한 번만 (A07)."""
+        try:
+            rows = [r for r in self.store.outbox_list() if r['kind'] == 'ask']
+        except StoreError:
+            return
+        now = time.time()
+        live = set()
+        for r in rows:
+            live.add(r['id'])
+            if r['id'] in self._stuck:
+                continue
+            age = now - _epoch(r.get('created_at'))
+            if age >= self.stuck_after and int(r.get('tries') or 0) >= 1:
+                self._stuck.add(r['id'])
+                self.at.trace.emit('link.stuck', id=(r.get('body') or {}).get('ask'), ok=False,
+                                   why=trace_mod.why_word(str(r.get('last_error') or '').split(' ')[0]) or 'stuck', n=int(r.get('tries') or 0))
+                self.app.log(f'WARN 콕바로 못 보낸 문의가 오래 남았다 ({(r.get("body") or {}).get("ask")} · {r.get("last_error") or "이유 모름"})')
+        self._stuck &= live
 
     def send_one(self, row):
         b = row['body']
         aid = b['ask']
-        body = {'text': b.get('text') or '', 'url': b.get('url') or '', 'images': self._images(b.get('images') or []), 'cid': aid}
+        tries = int(row.get('tries') or 0) + 1
+        t0 = time.monotonic()
+        tr = self.at.trace
+        imgs, bad, over = self._images2(b.get('images') or [])
+        skipped = bad + over
+        if bad and tries <= IMAGE_TRIES - 1:                 # 사진을 못 읽었다 — 글만 먼저 보내 사진을 잃지 말고 기다려 본다 (A05)
+            self.store.outbox_fail(row['id'], f'images-unreadable {bad}/{len(b.get("images") or [])}')
+            tr.emit('link.send', id=aid, ok=False, why='image-skip', n=tries)
+            self.app.log(f'WARN 문의 {aid} 사진 {bad}장을 못 읽었다 — 다시 시도 ({tries}/{IMAGE_TRIES})')
+            return False
+        body = {'text': b.get('text') or '', 'url': b.get('url') or '', 'images': imgs, 'cid': aid}
         if b.get('kind'):
             body['kind'] = b['kind']
+
+        def ms():
+            return int((time.monotonic() - t0) * 1000)
         try:
             st, raw = self._request(self.kb['port'], 'POST', '/ask', body, timeout=15.0)
         except (OSError, http.client.HTTPException) as e:
             self.store.outbox_fail(row['id'], f'{e.__class__.__name__}')
+            tr.emit('link.send', id=aid, ok=False, why='refused' if isinstance(e, ConnectionRefusedError) else (trace_mod.why_word(e.__class__.__name__) or 'error'),
+                    ms=ms(), n=tries)
             return False
         try:                                          # 상태 번호가 먼저 — 오류 본문은 HTML 일 수 있다 (검토 B1 3)
             d = json.loads(raw) if raw else {}
@@ -561,23 +683,41 @@ class Link:
                 self.store.link_ask(self.board, atelier=aid, kokbar=str(d['id']), card=b.get('card') or None, by='link')
             except Conflict as e:
                 self.app.log(f'WARN 짝을 못 묶었다: {e}')
+            if skipped:                                # 보냈지만 사진 일부를 못 보냈다 — 이유를 last_error 에 남기고 끝낸다
+                self.store.outbox_fail(row['id'], f'image-skip {skipped} (못 읽음 {bad} · 한도 {over})')
             self.store.outbox_done(row['id'])
+            if skipped:
+                self.app.log(f'WARN 문의 {aid} 사진 {skipped}장은 못 보냈다 (못 읽음 {bad} · 한도 {over})')
             self._files.pop('notes', None)            # 새 짝 — 이미 온 답도 다시 본다
             self.app.bus.notify()
+            tr.emit('link.send', id=aid, ok=True, st=200, why='image-skip' if skipped else None, ms=ms(), n=skipped or tries)
+            return True
+        if st == 200 and isinstance(d, dict) and d.get('ok'):
+            # 200 {ok:true} 인데 id 가 없다 — 옛 수신기. 받은 것으로 보고 끝낸다 (재전송하면 같은 문의가 또 간다) (A06)
+            self.store.outbox_done(row['id'])
+            self.app.bus.notify()
+            tr.emit('link.send', id=aid, ok=True, st=200, why='compat-old' if self.kb.get('compat') == 'old' else 'no-id', ms=ms(), n=tries)
             return True
         why = f'http {st}' + (f' {d.get("reason")}' if isinstance(d, dict) and d.get('reason') else '')
+        reason = trace_mod.why_word(d.get('reason')) if isinstance(d, dict) and isinstance(d.get('reason'), str) else ''
         self.store.outbox_fail(row['id'], why)
+        tr.emit('link.send', id=aid, ok=False, st=st if 0 <= st <= 999 else None, why=reason or None, ms=ms(), n=tries)
         if st in PERMANENT:
             self.store.outbox_done(row['id'])
             self.app.log(f'WARN 콕바가 문의를 거절했다 ({aid} · {why}) — 다시 보내지 않는다')
+            tr.emit('link.drop', id=aid, ok=False, st=st, why=reason or 'rejected', n=tries)
         self.app.bus.notify()
         return False
 
     # ── 카드 상태 (HTTP 토큰 · link-inbox 가 같이 쓴다) ────
-    def ensure_card(self, card_id, ask=None):
+    def ensure_card(self, card_id, ask=None, ghost=False):
         """원천에 없는 kq- 카드 — 콕바 기록에서 받은 칸 카드를 만든다 (기록에 없으면 이름만). 만들었거나 있으면 True."""
-        if card_id.startswith('ops:') or card_id in {str(c.get('id')) for c in self.store.cards(self.board)}:
+        if card_id in {str(c.get('id')) for c in self.store.cards(self.board)}:
+            if card_id.startswith(core_link.CARD_PREFIX) and card_id[len(core_link.CARD_PREFIX):] in self._pair_pending:
+                self.retry_pairs()                 # 카드는 있는데 짝 저장이 실패했던 것 — 지금 다시 (P04)
             return True
+        if card_id.startswith('ops:'):
+            return card_id in self.at.ops_ids()
         if not card_id.startswith(core_link.CARD_PREFIX):
             return False
         kid = card_id[len(core_link.CARD_PREFIX):]
@@ -586,25 +726,46 @@ class Link:
             a = next((x for x in self.asks if x['id'] == kid), None) or core_link.read_kokbar_ask(self.kb['dir'], kid)
         if a:
             card = kokbar_card(a, inbox=True)
-        else:
+        elif ghost:                                # 꺼진 동안 훅이 적어 둔 쪽지(link-inbox) — 기록이 아직 안 읽혔을 수 있어 이름만이라도
             card = {'id': card_id, 'title': f'콕바 문의 {kid}', 'cat': 'kokbar', 'group': '콕바 받은 칸', 'sub': '', 'kind': 'inbox',
                     'type': 'inbox', 'inbox': True, 'status': 'open', 'location': '', 'body': '',
                     'kokbar': {'ask': kid, 'at': '', 'url': '', 'screen': '', 'kind': '', 'done': False, 'images': 0, 'pins': 0}}
+        else:
+            return False                           # HTTP 로 온 상태 — 콕바 기록에 없는 문의에 유령 카드를 만들지 않는다 (A11)
         self.store.put_card(self.board, card, 'link')
-        try:
-            self.store.link_ask(self.board, kokbar=kid, card=card_id, by='link')
-        except (Conflict, StoreError):
-            pass
+        self.save_pair(kid, card_id)
         return True
 
-    def apply_state(self, card_id, state, by, note='', note_id='', ask=''):
+    def save_pair(self, kid, card_id):
+        """콕바 문의 ↔ 카드 짝 저장. 이미 있으면(Conflict) 됐다. 저장소 오류는 삼키지 않고 기록 · 경고 후 다음 주기에 다시 (P04)."""
+        try:
+            self.store.link_ask(self.board, kokbar=kid, card=card_id, by='link')
+        except Conflict:
+            self._pair_pending.pop(kid, None)
+            return True
+        except StoreError as e:
+            first = kid not in self._pair_pending
+            self._pair_pending[kid] = card_id
+            if first:
+                self.at.trace.emit('sync.retry', ok=False, why='pair-save')
+                self.app.log(f'WARN 콕바 문의 {kid} ↔ 카드 짝을 저장하지 못했다 ({e.__class__.__name__}) — 다음 주기에 다시')
+            return False
+        if self._pair_pending.pop(kid, None):
+            self.at.trace.emit('sync.retry', ok=True, why='pair-recovered')
+        return True
+
+    def retry_pairs(self):
+        for kid, cid in list(self._pair_pending.items()):
+            self.save_pair(kid, cid)
+
+    def apply_state(self, card_id, state, by, note='', note_id='', ask='', ghost=False):
         """→ (seq|None, dup). 틀린 상태 ValueError · 없는 카드 LookupError."""
         if state not in self.at.states:
             raise ValueError('state')
         with self.lock:
             if note_id and self.seen('note-' + note_id):
                 return None, True
-            if not self.ensure_card(card_id, ask):
+            if not self.ensure_card(card_id, ask, ghost):
                 raise LookupError(card_id)
             seq = self.store.set_card_state(self.board, card_id, state, by, str(note or '')[:300])
             if note_id:
@@ -630,15 +791,16 @@ class Link:
         seq = self.app.bus.seq
         if not force and seq == self._links_seq:
             return False
-        self._links_seq = seq
         d = Path(self.kb['dir'])
         out = self.card_links()
         sig = hashlib.sha256(json.dumps(out, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
         p = d / CARD_LINKS
         if sig == self._links_sig and p.exists():
+            self._links_seq = seq
             return False
         if not out and not p.exists():
             self._links_sig = sig
+            self._links_seq = seq
             return False
         try:
             cur = json.loads(p.read_text(encoding='utf-8'))
@@ -646,12 +808,18 @@ class Link:
             cur = None
         if cur != out:
             if not d.is_dir():
-                return False
+                return False                       # 폴더가 생기면 다시 (seq 를 적지 않는다)
             try:
                 write_atomic(p, out, 0o644)
-            except OSError as e:
-                sys.stderr.write(f'card-links.json 을 못 썼다: {e!r}\n')
+            except OSError as e:                   # 못 썼다 — seq 를 안 적어 다음 주기에 다시 (A04)
+                n = self._fails.get('links', 0) + 1
+                if n & (n - 1) == 0:
+                    sys.stderr.write(f'card-links.json 을 못 썼다: {e!r}\n')
+                    self.at.trace.emit('rx.error', ok=False, why='card-links-write')
+                self._fail('links', 'links', e)
                 return False
+        self._ok('links')
+        self._links_seq = seq
         self._links_sig = sig
         return True
 
@@ -679,27 +847,58 @@ class Link:
                         r = json.loads(ln)
                     except ValueError:
                         self.app.log('WARN link-inbox 깨진 줄을 버렸다')
+                        self.at.trace.emit('link.inbox', ok=False, why='bad-json')
                         continue
                     if not isinstance(r, dict):
                         continue
                     if str(r.get('board') or self.board) != self.board:
                         self.app.log(f'WARN link-inbox 다른 보드 줄을 버렸다: {r.get("board")}')
+                        self.at.trace.emit('link.inbox', ok=False, why='board')
                         continue
                     card, state = str(r.get('card') or ''), str(r.get('state') or '')
                     if not card:
                         continue
                     try:
-                        seq, dup = self.apply_state(card, state, 'kokbar', r.get('note') or '', str(r.get('note_id') or ''), str(r.get('ask') or ''))
+                        seq, dup = self.apply_state(card, state, 'kokbar', r.get('note') or '', str(r.get('note_id') or ''), str(r.get('ask') or ''), ghost=True)
                         n += 0 if dup else 1
+                        self.at.trace.emit('link.inbox', id=card, ok=True, why='dup' if dup else 'applied')
                     except (ValueError, LookupError) as e:
                         self.app.log(f'WARN link-inbox 줄을 버렸다 ({e.__class__.__name__}: {card} {state})')
+                        self.at.trace.emit('link.inbox', id=card, ok=False, why='state' if isinstance(e, ValueError) else 'card-missing')
                     except StoreError:
                         keep.append(ln)                       # 저장 실패 — 다음 차례에 다시
-                f.seek(0)
-                f.truncate()
+                        self.at.trace.emit('rx.error', ok=False, why='storeerror')
                 if keep:
-                    f.write('\n'.join(keep) + '\n')
-                f.flush()
+                    # 남길 줄은 먼저 같은 폴더 임시 파일에 다 쓰고 fsync — 여기서 실패하면 원본은 그대로 (A205).
+                    # hook 이 잡는 flock 은 파일(inode)에 걸려 있어 replace 로 inode 를 바꾸면 기다리던 hook 줄이 사라진다 —
+                    # 정상 경로는 같은 inode 에 덮어쓰고, 덮어쓰다 실패했을 때만 임시 파일을 replace 로 되살린다.
+                    data = ('\n'.join(keep) + '\n')
+                    tmp = p.with_name(f'.{p.name}.{os.getpid()}.{secrets.token_hex(3)}.tmp')
+                    tfd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                    try:
+                        with os.fdopen(tfd, 'w', encoding='utf-8') as t:
+                            t.write(data)
+                            t.flush()
+                            os.fsync(t.fileno())
+                    except BaseException:
+                        try:
+                            os.unlink(tmp)
+                        except OSError:
+                            pass
+                        raise
+                    try:
+                        f.seek(0)
+                        f.truncate()
+                        f.write(data)
+                        f.flush()
+                        os.fsync(f.fileno())
+                    except BaseException:
+                        os.replace(tmp, p)               # 덮어쓰다 실패 — 임시 파일로 대기열을 되살린다
+                        raise
+                    os.unlink(tmp)
+                else:
+                    f.seek(0)
+                    f.truncate()
             finally:
                 fcntl.flock(f, fcntl.LOCK_UN)
         return n

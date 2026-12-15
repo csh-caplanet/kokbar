@@ -22,7 +22,7 @@ import os
 import subprocess
 import sys
 
-from . import records
+from . import records, trace
 from .records import SAY_KINDS
 
 
@@ -41,7 +41,7 @@ def notes_path(notes, asks_dir):
     return os.path.join(notes, 'notes.jsonl')
 
 
-def say(text, ask='', kind='진행', asks_dir='.', notes='', card='', state='', label='', hook='', by='', need=False, images=()):
+def say(text, ask='', kind='진행', asks_dir='.', notes='', card='', state='', label='', hook='', by='', need=False, images=(), trace_on=True):
     """한 번 말한다. {'row', 'marked', 'hook'} 를 돌려준다. 잘못이면 SayError."""
     text = (text or '').strip()
     kind = kind or '진행'
@@ -92,4 +92,9 @@ def say(text, ask='', kind='진행', asks_dir='.', notes='', card='', state='', 
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20)
         except Exception:   # noqa: BLE001
             pass
+    if trace_on and ask:   # 진단 기록 (1.0.46) — 수신기 없이도 파일에 직접. 수신기가 부를 땐 trace_on=False (수신기가 자기 줄을 남긴다)
+        if text:
+            trace.emit_file(asks_dir, 'note.say', 'say', id=trace.ident(ask), ok=True, why=trace.SAY_WORD.get(kind, 'progress'))
+        if out['marked'] and kind in ('완료', '안 함'):
+            trace.emit_file(asks_dir, 'ask.done', 'say', id=trace.ident(ask), ok=True)
     return out

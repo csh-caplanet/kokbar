@@ -59,6 +59,7 @@ class Norm:
                    lambda m: self.ids.setdefault(m.group(0), f'<ID{len(self.ids)}>'), s)
         s = re.sub(r'\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(:\d{2})?', '<TS>', s)
         s = re.sub(r'\d{8}-\d{6}', '<STAMP>', s)
+        s = re.sub(r'"(t|first|last)": \d{13}(?!\d)', r'"\1": <MS>', s)   # 진단 기록 (1.0.46) — 받은 시각(밀리초)
         s = re.sub(r'"[0-9a-f]{32}"', '"<ETAG>"', s)
         return s
 
@@ -508,6 +509,92 @@ class ReceiverParity(unittest.TestCase):
                 (self.side[rt]['d'] / 'activity' / f'{day}.jsonl').write_bytes(b)
                 (self.side[rt]['d'] / 'activity' / 'dropped.json').unlink(missing_ok=True)
 
+    def test_12b_trace_schema_bounds_same_in_both_receivers_and_atelier(self):
+        """R06 — Schema 상한(n ≤ 100000 · ms ≤ 86400000 · v 패턴)을 넘는 값은 Python · Node 수신기와 Atelier 가 같은 칸을 뺀다"""
+        import datetime
+        from importlib import util
+        spec = util.spec_from_file_location('atelier_trace_parity', Path(__file__).resolve().parents[3] / 'atelier' / 'trace.py')
+        AT = util.module_from_spec(spec)
+        spec.loader.exec_module(AT)
+        H = {'Origin': S.ORIGIN}
+        bt = int(datetime.datetime.now().timestamp() * 1000)
+        evs = [
+            {'ev': 'conn.up', 't': bt, 'ms': 86400001, 'n': 100001, 'v': '1.0.3-beta'},
+            {'ev': 'conn.up', 't': bt, 'ms': 86400000, 'n': 100000, 'v': '1.0.3'},
+            {'ev': 'conn.up', 't': bt, 'ms': 0, 'n': 1, 'v': '12345.0.0'},
+            {'ev': 'conn.down', 't': bt, 'ms': -1, 'n': 0, 'v': '1.0'},
+        ]
+        keys = ('ev', 'n', 'ms', 'v', 'why', 'ok')
+        for lost in (100001, 100000):
+            body = {'project': 'parity', 'bid': f'bid-bound-{lost}', 'events': evs, 'lost': lost}
+            self.both('POST', '/trace', body, H, ask_line=False)
+        today = datetime.date.today().isoformat()
+        got = []
+        for rt in RUNTIMES:
+            f = self.side[rt]['d'] / 'trace' / f'{today}.jsonl'
+            rows = [json.loads(l) for l in f.read_text(encoding='utf-8').splitlines() if l.strip()]
+            rows = [r for r in rows if r.get('src') == 'bar' and r.get('ev') in ('conn.up', 'conn.down', 'bar.error')][-10:]   # 이 시험이 보낸 두 묶음(사건 4 + lost 1 씩)
+            got.append([{k: r.get(k) for k in keys} for r in rows])
+        self.assertEqual(got[0], got[1], 'Python 수신기와 Node 수신기가 같아야 한다')
+        with tempfile.TemporaryDirectory() as t:
+            tr = AT.Trace(t)
+            for lost in (100001, 100000):
+                tr.ingest({'project': 'parity', 'bid': f'bid-bound-{lost}', 'events': evs, 'lost': lost}, 'parity', S.ORIGIN)
+            f = Path(t) / 'trace' / f'{today}.jsonl' if (Path(t) / 'trace').exists() else next(Path(t).rglob('*.jsonl'))
+            rows = [json.loads(l) for l in f.read_text(encoding='utf-8').splitlines() if l.strip()]
+            mine = [{k: r.get(k) for k in keys} for r in rows if r.get('ev') in ('conn.up', 'conn.down', 'bar.error')]
+        self.assertEqual(mine, got[0], 'Atelier 가 수신기와 같아야 한다')
+        self.assertIsNone(got[0][0]['ms'])
+        self.assertIsNone(got[0][0]['n'])
+        self.assertIsNone(got[0][0]['v'])
+        self.assertEqual((got[0][1]['ms'], got[0][1]['n'], got[0][1]['v']), (86400000, 100000, '1.0.3'))
+
+    def test_12_trace(self):
+        """진단 기록 (1.0.46) — POST /trace 응답 · <dir>/trace/ 파일 · /trace/data 집계 · /trace 화면 · 허용 안 된 origin 한 줄 · 4xx 줄이 두 판 같은 바이트"""
+        import datetime
+        H = {'Origin': S.ORIGIN}
+        bt = int(datetime.datetime.combine(datetime.date.today(), datetime.time(10, 23, 45)).timestamp() * 1000)
+        ev = lambda name, **kw: dict({'ev': name, 't': bt}, **kw)
+        bodies = [
+            {'project': 'parity', 'bid': 'bid-aaaa-0001', 'events': [ev('bar.mount', v='1.0.46'), ev('conn.up', ms=12), ev('conn.down', n=3, why='timeout'), ev('send.ok', id='a1', cid='c1', st=200, ms=34),
+                                                                  ev('send.fail', cid='c2', why='net', n=2), ev('chat.gap', n=1), ev('bar.error', why='js.TypeError')]},
+            {'project': 'parity', 'bid': 'bid-aaaa-0001', 'events': [ev('conn.up')]},
+            {'events': [ev('serve.start'), ev('note.say'), 'x', None, 5, {'ev': 7}, ev('bar.error', why='user@example.com'), ev('bar.error', why='n12345678'),
+                        ev('send.ok', id='bad id!', cid='x' * 80, st=99999, ms=-1, v='1.0', o='evil'), ev('bar.mount', v='9.9.9')], 'lost': 7},
+            {'events': [ev('conn.up')], 'lost': True}, {'events': [ev('conn.up')], 'lost': 2.5}, {'events': []},
+            {'project': 'other', 'events': []}, {'project': 7, 'events': []}, {'events': {}}, {'events': None}, ['x'], b'{bad', b'',
+            {'events': [ev('conn.up')] * 201}, {'events': [ev('conn.up')] * 200}, b'{"events": [' + b' ' * (70 * 1024) + b']}',
+            '{"events": [{"ev": "conn.up", "t": NaN}]}'.encode(),
+        ]
+        for body in bodies:
+            with self.subTest(body=str(body)[:60]):
+                self.both('POST', '/trace', body, H, ask_line=False)
+        for h in ({'Origin': S.OTHER}, {}):
+            self.both('POST', '/trace', {'events': []}, h, ask_line=False)
+        self.both('POST', '/trace?x=1', {'events': []}, H, ask_line=False)
+        for _ in range(3):   # 허용 안 된 origin — 1분에 한 줄
+            self.both('GET', '/ping', None, {'Origin': 'http://evil-ping.test:4321'}, ask_line=False)
+        self.both('GET', '/no-such-page', None, H, ask_line=False)
+        self.both('POST', '/ask', {'text': '진단 확인', 'cid': 'cid-trace-1'}, H)
+        self.both('POST', '/ask', {'text': ''}, H, ask_line=False)
+        for q in ('', '?errors=1', '?at=10:23', '?at=10:40&page=1', '?n=3', '?day=2020-01-01', '?day=x&page=-3', '?page=abc', '?id=c1', '?id=nope', '/x'):
+            out = []
+            for rt in RUNTIMES:
+                s = self.side[rt]
+                st, hdr, raw = S.req(s['port'], 'GET', '/trace/data' + q, headers={'Host': f'127.0.0.1:{s["port"]}'})
+                out.append((st, hdr.get('content-type'), hdr.get('cache-control'), s['norm'](raw)))
+            self.assertEqual(out[0], out[1], q)
+        for extra in ({}, {'Sec-Fetch-Site': 'same-site', 'Sec-Fetch-Mode': 'navigate', 'Sec-Fetch-Dest': 'document'}, {'Sec-Fetch-Site': 'cross-site'}):
+            out = []
+            for rt in RUNTIMES:
+                s = self.side[rt]
+                st, hdr, raw = S.req(s['port'], 'GET', '/trace', headers=dict({'Host': f'127.0.0.1:{s["port"]}'}, **extra))
+                out.append((st, s['norm'](raw), [(k, s['norm'](v)) for k, v in hdr.items() if k not in ('server', 'date')]))
+            self.assertEqual(out[0], out[1], extra)
+        trees = [{k: v for k, v in tree(self.side[rt]['t'], self.side[rt]['norm']).items() if k.startswith('asks/trace/')} for rt in RUNTIMES]
+        self.assertTrue(trees[0])
+        self.assertEqual(trees[0], trees[1])
+
     def test_13_wellformed(self):
         """F213 · F214 (r48) — 홀로 선 서로게이트는 U+FFFD, text null 은 빈 글. /ask · /forge · /done · /inbox/say 응답 · 파일이 두 판 같다"""
         H = {'Origin': S.ORIGIN}
@@ -602,6 +689,42 @@ class ServerLogParity(unittest.TestCase):
                     self.assertIn('/nope/x.log 프로젝트 폴더 밖' if how == 'toml' else 'storage/logs/none.log 파일 없음', a[0])
                 finally:
                     tmp.cleanup()
+
+@BOTH
+class ImagePaddingParity(unittest.TestCase):
+    """r49 K5 — 사진 base64 패딩을 두 판이 같게 받는다: 같은 상태 · 같은 본문 · 저장된 사진이 같은 바이트.
+    (AAA== · AAAA= 는 예전에 Python 만 거절했다)"""
+
+    CASES = ('AAA==', 'AAAA=', 'AAAA', 'AAA=', 'AA==', 'AB==', 'AAAA\n', 'AAA', 'AA', 'A===', 'AAAA====', '', '/9j/', '/9j/4A==', '4AAQSkZJRg==')
+
+    def test_padding_same_on_both(self):
+        tmp = S.TempDir()
+        side = []
+        try:
+            for rt in RUNTIMES:
+                d = tmp.path / rt / 'asks'
+                S.seed(d)
+                port = S.pick()
+                p, _ = S.spawn(S.new_cmd(port, d, '--mode', 'continuous', '--allow-origin', S.ORIGIN, '--project', 'pad'), port, env={'KOKBAR_RUNTIME': rt})
+                side.append((p, port, d))
+            seen = {}
+            for data in self.CASES:
+                row = []
+                for p, port, d in side:
+                    before = set(os.listdir(d / 'asks')) if (d / 'asks').is_dir() else set()
+                    st, _, raw = S.req(port, 'POST', '/ask', {'text': '요청: 패딩', 'images': ['data:image/png;base64,' + data]}, {'Origin': S.ORIGIN})
+                    new = sorted(set(os.listdir(d / 'asks')) - before) if (d / 'asks').is_dir() else []
+                    blobs = [(d / 'asks' / n).read_bytes() for n in new if n.endswith(('.png', '.jpg'))]
+                    reason = '' if st == 200 else json.loads(raw).get('reason')
+                    row.append((st, reason, blobs))
+                self.assertEqual(row[0], row[1], repr(data))
+                seen[data] = row[0][0]
+            self.assertEqual([k for k, v in seen.items() if v == 200], ['AAAA', 'AAA=', 'AA==', 'AB==', '', '/9j/', '/9j/4A==', '4AAQSkZJRg=='])
+        finally:
+            for p, _, _ in side:
+                S.stop(p)
+            tmp.cleanup()
+
 
 @BOTH
 class OnceMode(unittest.TestCase):
@@ -860,6 +983,16 @@ class PythonOnly(unittest.TestCase):
             self.assertEqual(r.returncode, 1, cmd)
             self.assertIn('이 명령은 Python 판에만 있다', r.stderr.decode())
             self.assertEqual(r.stdout, b'')
+
+    def test_doctor_trace_line_same_in_node(self):
+        """Node 판 doctor 는 거절하지만 진단 기록 한 줄은 Python 판 doctor 와 같은 글자로 낸다 (r49 항목 8)"""
+        with tempfile.TemporaryDirectory(prefix='kokbar-dt-') as d:
+            line = lambda r: [x for x in (r.stdout + r.stderr).decode().splitlines() if '진단 기록' in x]
+            py, nd = kb('python', 'doctor', cwd=d), kb('node', 'doctor', cwd=d)
+            self.assertEqual(len(line(py)), 1, py.stdout.decode())
+            self.assertEqual(line(py), line(nd))
+            self.assertEqual(nd.returncode, 1)
+            self.assertEqual(nd.stdout, b'')
 
     def test_version_follows_python(self):
         from kokbar_server import PROTOCOL, __version__

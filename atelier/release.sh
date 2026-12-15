@@ -3,8 +3,8 @@
 # 콕바 releases/<버전>/ 과 같은 규칙: 한 번 만든 판은 덮어쓰지 않는다(읽기 전용). 판 규칙은 forge/VERSIONS.md.
 #
 # releases/<버전>/
-#   web/            atelier.html · favicon.svg · ledger.html
-#   server/atelier/ routes · link · v1 · ledger · vote · adapters/example.py
+#   web/            atelier.html · favicon.svg · ledger.html · trace.html · usage.html(콕바 판 복사)
+#   server/atelier/ routes · link · v1 · ledger · vote · trace · usage(콕바 판 복사) · adapters/example.py
 #   server/core/devhub/  허브 코어 (Python 표준 라이브러리만)
 #   VERSION · CHANGELOG.md(이 판 조각) · LINK(tool · version · link · kokbar>= · caps) · SHA256SUMS
 # 1.0.0 · 1.0.1 은 화면만 사본(atelier.html · favicon.svg · ledger.html) — 그대로 둔다.
@@ -62,8 +62,14 @@ tmp=$here/releases/.$ver.tmp
 rm -rf "$tmp"
 mkdir -p "$tmp/web" "$tmp/server/atelier/adapters" "$tmp/server/core"
 trap 'chmod -R u+w "$tmp" 2>/dev/null; rm -rf "$tmp"' EXIT
-cp "$here/web/atelier.html" "$here/web/favicon.svg" "$here/web/ledger.html" "$tmp/web/"
-for f in routes.py link.py v1.py ledger.py vote.py; do cp "$here/$f" "$tmp/server/atelier/"; done
+cp "$here/web/atelier.html" "$here/web/favicon.svg" "$here/web/ledger.html" "$here/web/trace.html" "$tmp/web/"
+for f in routes.py link.py v1.py ledger.py vote.py trace.py; do cp "$here/$f" "$tmp/server/atelier/"; done
+# 토큰 · 계정 기록(usage) — Atelier 에는 자기 사본이 없다: 콕바 판(kokbar/server/kokbar_server/)을 같이 담는다. 없으면 건너뛴다(화면은 「꺼짐」)
+for f in usage.py usage.html; do
+    if [ -f "$here/$f" ]; then cp "$here/$f" "$tmp/server/atelier/"
+    elif [ -f "$forge/kokbar/server/kokbar_server/$f" ]; then cp "$forge/kokbar/server/kokbar_server/$f" "$tmp/server/atelier/"; fi
+done
+if [ -f "$tmp/server/atelier/usage.html" ]; then cp "$tmp/server/atelier/usage.html" "$tmp/web/usage.html"; fi
 cp "$here/adapters/example.py" "$tmp/server/atelier/adapters/"
 cp -R "$forge/core/devhub" "$tmp/server/core/devhub"
 find "$tmp" \( -name __pycache__ -o -name '*.pyc' -o -name .DS_Store \) -prune -exec rm -rf {} +

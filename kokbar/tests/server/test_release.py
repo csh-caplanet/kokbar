@@ -39,6 +39,8 @@ class ReleaseTest(unittest.TestCase):
         for name in ('kokbar.js', 'kokbar.d.ts', 'VERSION', 'CHANGELOG.md', 'SHA256SUMS', 'server/kokbar_server/receiver.py',
                      'server/hooks/atelier_card.py', 'server/compat/serve_ask.py', 'bin/kokbar',
                      'server/node/kokbar.mjs', 'bin/kokbar.cmd'):   # Node 판 · Windows 입구 (1.0.31 — python3 가 없는 곳의 2순위)
+            if name.startswith('server/compat/') and not (S.KOKBAR / name).exists():
+                continue   # 배포판은 compat(옛 관리자 앱 호환)을 뺀다
             self.assertTrue((d / name).is_file(), name)
         self.assertFalse(list(d.rglob('__pycache__')))
         self.assertEqual((d / 'VERSION').read_text(encoding='utf-8').strip(), V)

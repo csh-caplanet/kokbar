@@ -96,8 +96,10 @@
 | `POST /__at/v1/ask` · `GET /__at/v1/{history,notes,events}` | origin(읽기는 토큰도) | 콕바 프로토콜 v1 일부, Atelier 저장소 |
 | `GET /__at/kokbar/ask/{id}` | origin · 토큰 | 콕바 문의 한 건 `{ask, notes, card, atelier_ask, kokbar}` — 파일만 읽어 수신기가 꺼져도 |
 | `GET /__at/shot/{문의}/{n}` | origin · 토큰 | 문의 n번째 사진. realpath 가 사진 폴더 밖이면 403 |
-| `POST /__at/boards/{b}/cards/{id}/state` | origin · 토큰 | 토큰이면 `{state, note_id, by, ask, note}`, 같은 `note_id` 는 한 번만. 없는 `kq-` 카드는 만든 뒤 적용 |
+| `POST /__at/boards/{b}/cards/{id}/state` | origin · 토큰 | 토큰이면 `{state, note_id, by, ask, note}`, 같은 `note_id` 는 한 번만. 없는 `kq-` 카드는 콕바 기록에 그 문의가 있을 때만 만들어 적용하고, 기록에 없으면 HTTP 는 404(유령 카드를 안 만든다 — 꺼진 동안 훅이 적어 둔 `link-inbox.jsonl` 쪽지만 이름만 있는 카드를 만든다) |
 | `POST /__at/boards/{b}/cards/{id}/promote` | origin · 토큰 | `{type: defect\|decision}` — 받은 칸 카드를 결함 · 결정으로 |
 
 사건(`/__hub/events`): `ask.linked` · `note.linked` · `link.state`(상태가 바뀔 때만) + 기존 `card.data` · `card.state` · `ask.done`.
 연동 일꾼 주기는 1초(`DEVTOOLS_LINK_TICK` 로 바꿈).
+
+- 진단 기록(Atelier 쪽, 2026-12-11): 연동 상태 바뀜 · 보내기 · 받은 쪽지는 Atelier 의 `.devtools/data/trace/` 에 `link.state` · `link.send` · `link.drop` · `link.inbox`(src `at`)로 남는다. `GET /__at/trace/data?with=kokbar` 가 수신기 폴더의 `trace/` 와 합친다. 글은 싣지 않는다.

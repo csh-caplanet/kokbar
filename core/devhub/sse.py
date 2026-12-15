@@ -54,11 +54,18 @@ def events(req, app):
         since = 0
     ping_s = float(app.cfg.section('push').get('ping_s') or 15)
     types = _types(req)
-    write = req.stream('text/event-stream; charset=utf-8')
+    _slot_take(app)                                # 열린 SSE 가 한도(기본 64)를 넘으면 503 — 스레드 · 소켓이 끝없이 쌓이지 않게 (P08)
+    try:
+        write = req.stream('text/event-stream; charset=utf-8')
+    except BaseException:
+        _slot_free(app)
+        raise
     try:
         write(f'retry: 3000\n: seq {app.bus.seq}\n\n')
         while not app.stopping:
-            evs, cur = app.bus.wait(since, ping_s, types=types)
+            evs, cur, gone = _wait_watching(app, req, since, ping_s, types)
+            if gone:
+                break                              # 상대가 연결을 닫았다 — 다음 핑까지 기다리지 않고 바로 자리를 돌려준다 (낮음 · 게이트 2차)
             if evs:
                 write(''.join(f'id: {e["seq"]}\ndata: {json.dumps(e, ensure_ascii=False)}\n\n' for e in evs))
             elif cur > since:
@@ -68,7 +75,67 @@ def events(req, app):
             since = cur
     except (BrokenPipeError, ConnectionResetError, OSError):
         pass
+    finally:
+        _slot_free(app)
     return None
+
+
+WATCH_S = 1.0       # 기다리는 동안 이 간격마다 상대가 연결을 닫았는지 본다 (핑 15초에 쓰기 두 번이 실패해야 알던 것 → 1초 안)
+
+
+def _peer_closed(req):
+    """소켓이 읽을 수 있는데 읽히는 게 없으면(EOF) 상대가 닫은 것. 읽을 게 있거나 알 수 없으면 False"""
+    try:
+        import select
+        import socket
+        sock = req.h.connection
+        r, _, _ = select.select([sock], [], [], 0)
+        if not r:
+            return False
+        return sock.recv(1, socket.MSG_PEEK) == b''
+    except ConnectionError:
+        return True                                # RST — 이미 끊겼다
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+def _wait_watching(app, req, since, total, types):
+    """app.bus.wait(since, total) 를 WATCH_S 조각으로 나눠 기다리며 연결이 닫혔는지 본다 → (이벤트, 커서, 닫혔나)"""
+    end = time.monotonic() + total
+    while True:
+        left = end - time.monotonic()
+        evs, cur = app.bus.wait(since, max(0.0, min(WATCH_S, left)), types=types)
+        if evs or cur > since:
+            return evs, cur, False
+        if _peer_closed(req):
+            return evs, cur, True
+        if left <= WATCH_S:
+            return evs, cur, False
+
+
+MAX_STREAMS = 64
+
+
+def _max_streams(app):
+    try:
+        return max(1, int(app.cfg.section('push').get('max_streams') or MAX_STREAMS))
+    except (TypeError, ValueError):
+        return MAX_STREAMS
+
+
+def _slot_take(app):
+    from .http import HttpError
+    lock = app.__dict__.setdefault('_sse_lock', __import__('threading').Lock())
+    with lock:
+        n = app.__dict__.get('sse_open', 0)
+        if n >= _max_streams(app):
+            raise HttpError(503, 'sse-cap', {'message': f'열린 실시간 연결이 한도({_max_streams(app)})에 찼다 — 안 쓰는 탭을 닫고 다시', 'open': n})
+        app.sse_open = n + 1
+
+
+def _slot_free(app):
+    with app.__dict__['_sse_lock']:
+        app.sse_open = max(0, app.__dict__.get('sse_open', 1) - 1)
 
 
 def poll(req, app):
@@ -79,7 +146,15 @@ def poll(req, app):
     if since > app.bus.seq:
         since = 0
     wait = _int(req.query.get('wait'), 0, lo=0, hi=25)
-    evs, cur = app.bus.wait(since, wait, types=_types(req))
+    types = _types(req)
+    if wait <= 0:
+        evs, cur = app.bus.wait(since, 0, types=types)
+        return json_response({'ok': True, 'seq': cur, 'events': evs})
+    _slot_take(app)                    # 기다리는 long-poll 도 SSE 와 같은 한도(같은 세기)를 쓴다 — 스레드가 쌓이지 않게 (L3)
+    try:
+        evs, cur = app.bus.wait(since, wait, types=types)
+    finally:
+        _slot_free(app)
     return json_response({'ok': True, 'seq': cur, 'events': evs})
 
 
@@ -145,10 +220,10 @@ def session_wait(req, app):
     name = _consumer(req, app)
     timeout = _int(req.query.get('timeout'), 25 * 60, lo=0, hi=6 * 3600)
     claim = req.query.get('claim') in ('1', 'true')
+    cursor = app.bus.seq   # 커서를 먼저 잡고 → 확인 (그 사이에 온 문의는 wait 가 바로 돌려준다)
     a = next_for(app.store, name, claim)
     if not a:
         end = time.monotonic() + timeout
-        cursor = app.bus.seq
         while not a and not app.stopping:
             left = end - time.monotonic()
             if left <= 0:

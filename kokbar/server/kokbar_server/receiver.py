@@ -61,6 +61,8 @@ import time
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
 from . import PROTOCOL, __version__, activity, drafts, inbox, records, releases, serverlog
+from . import trace as trace_mod
+from . import usage as usage_mod
 from .records import KINDS, SAY_KINDS
 
 MAX_BODY = 20 * 1024 * 1024
@@ -71,7 +73,7 @@ JS_TYPES = {'kokbar.js': 'text/javascript; charset=utf-8', 'kokbar.mjs': 'text/j
 
 
 ActRecent = activity.Recent   # Receiver.__init__ 의 activity 인자가 모듈 이름을 가린다
-CAPS = ('ask', 'history', 'notes', 'events', 'activity', 'inbox', 'cards')   # 연동 (link 1) — /ping · 실행 파일의 caps. activity 는 켰을 때만
+CAPS = ('ask', 'history', 'notes', 'events', 'activity', 'inbox', 'cards', 'trace')   # 연동 (link 1) — /ping · 실행 파일의 caps. activity · trace 는 켰을 때만
 LINK = 1             # 연동 판 — 덧붙임은 그대로, 깨면 2
 LINK_EVERY = 2.0     # link=auto 가 Atelier 실행 파일을 다시 보는 사이(초)
 RUN_FILE = os.path.join('.run', 'kokbar.json')
@@ -111,6 +113,8 @@ def decode_images(images):
     for data_url in images:
         head, _, data = data_url.partition(',')
         try:
+            if len(data) % 4:   # 패딩이 모자라거나 넘치면 거절 — 파이썬 버전과 상관없이 Node 판과 같은 뜻 (r49 K5)
+                raise ValueError('padding')
             decoded.append(('png' if 'image/png' in head else 'jpg', base64.b64decode(data, validate=True)))
         except ValueError:
             raise AskError(400, 'image-data')
@@ -139,11 +143,15 @@ class Receiver:
 
     def __init__(self, port, origins, folder, project='', keep=False, also=(), version='', releases_dir=None, on_ask='',
                  forge_dir='', on_forge='', sources=(), sources_file=None, server_logs=(), server_log_lines=None, log_root=None, activity=True,
-                 link=False, link_root=None):
+                 link=False, link_root=None, trace=True, trace_keep=trace_mod.KEEP_DEFAULT, usage=True, usage_root=None):
         self.port = port
         # 활동 기록 (1.0.43) — 막대가 /ping 의 activity 를 보고 따른다. 기본 켬(로컬 전용 도구)
         self.activity = bool(activity)
         self.activity_lock = threading.Lock()
+        self.trace = bool(trace)   # 진단 기록 (1.0.46) — 끄면 /ping caps 에서 빠지고 POST 는 404 · 수신기도 안 쓴다
+        self.tracer = trace_mod.Tracer(folder, self.trace, trace_keep)
+        self.usage = bool(usage) and not usage_mod.off_env()   # 토큰 · 계정 기록 (1.0.46) — 대화 기록을 읽기만. 끄면 수집 안 함
+        self.usage_root = usage_root or serverlog.project_root(folder)
         self.activity_bids = ActRecent()   # 최근 받은 묶음 id (r48 R3) — 메모리만, 다시 켜면 비어 있다
         # 서버 로그 꼬리 (1.0.41) — 문의마다 이 파일들에서 실패 시각 근처 줄을 붙인다. 허용 폴더(log_root) 밖은 읽지 않는다
         self.server_logs = [str(x) for x in server_logs if str(x).strip()]
@@ -173,7 +181,7 @@ class Receiver:
         # 연동 (link 1) — link=auto 면 같은 프로젝트 폴더의 Atelier 를 찾는다. atelier = 찾은 출처(없으면 '')
         self.link = bool(link)
         self.link_root = link_root or self.log_root
-        self.caps = [c for c in CAPS if c != 'activity' or self.activity]
+        self.caps = [c for c in CAPS if (c != 'activity' or self.activity) and (c != 'trace' or self.trace)]
         self.nonce = os.urandom(8).hex()
         self.started = datetime.datetime.now().isoformat(timespec='seconds')
         self.atelier = ''
@@ -195,6 +203,7 @@ class Receiver:
         if origin == self.atelier:
             return
         self.atelier = origin
+        self.tracer.emit('link.state', ok=True, why='up' if origin else 'off')
         self.link_origins = (origin, origin.replace('://127.0.0.1:', '://localhost:', 1)) if origin else ()
         self.link_hosts = tuple(o.split('://', 1)[1] for o in self.link_origins)
         self._set_ping()
@@ -295,6 +304,7 @@ class Receiver:
 
 class Handler(http.server.BaseHTTPRequestHandler):
     server_version = 'kokbar/' + __version__
+    _tr = False   # 이 요청의 거절 · 오류를 이미 진단 기록에 남겼나
     timeout = 30   # 소켓 읽기 시간 제한(초) — 본문을 덜 보내고 붙잡는 연결을 끊는다
 
     @property
@@ -316,6 +326,22 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
         pass
 
+    def send_response(self, code, message=None):
+        if code >= 400 and not self._tr:   # 4xx · 5xx 응답은 모두 진단 기록에 (1.0.46)
+            self.tr_emit('ask.reject' if code < 500 else 'rx.error', ok=False, st=code, why=f'http-{code}')
+        super().send_response(code, message)
+
+    def tr_emit(self, ev, **f):
+        self._tr = True
+        self.rx.tracer.emit(ev, **f)
+
+    def trace_origin(self):
+        """허용 안 된 origin 의 요청(ping 포함)은 거절 한 줄(why=origin) — 같은 origin 은 1분에 한 줄"""
+        o = self.headers.get('Origin', '') if getattr(self, 'headers', None) else ''
+        if o and not self.rx.origin_ok(o):
+            self._tr = True
+            self.rx.tracer.reject_origin(o, records.origin_host(o))
+
     def reply(self, code, body=b'{"ok":true}', ctype='application/json', extra=()):
         self.send_response(code)
         self.cors()
@@ -331,6 +357,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.reply(code, json.dumps(obj, ensure_ascii=False).encode())
 
     def do_OPTIONS(self):
+        self.trace_origin()
         self.send_response(204)
         self.cors()
         self.send_header('Access-Control-Allow-Methods', 'GET, POST')
@@ -339,6 +366,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     # ── GET ─────────────────────────────────────────
     def do_GET(self):
+        self.trace_origin()
         u = urlparse(self.path)
         p = u.path
         if p == '/history':
@@ -453,6 +481,42 @@ class Handler(http.server.BaseHTTPRequestHandler):
                                                      int(an) if re.fullmatch(r'[0-9]{1,9}', an) else None), ensure_ascii=False).encode(),
                        'application/json; charset=utf-8', (('Cache-Control', 'no-store'),))
             return
+        if p in ('/trace', '/trace/'):   # 진단 기록 화면 (1.0.46) — 활동 기록과 같은 규칙
+            if not self.local_page(navigate=True):
+                return
+            self.reply(200, trace_mod.page().encode(), 'text/html; charset=utf-8',
+                       (('Cache-Control', 'no-store'), ('X-Frame-Options', 'DENY'),
+                        ('Content-Security-Policy', "default-src 'self'; img-src 'self' data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'")))
+            return
+        if p == '/trace/data':
+            if not self.local_page():
+                return
+            qs = parse_qs(u.query)
+            pg, an = qs.get('page', [''])[0], qs.get('n', [''])[0]
+            self.reply(200, json.dumps(trace_mod.data(self.rx.dir, self.rx.project, self.rx.trace, qs.get('day', [''])[0], qs.get('id', [''])[0][:80],
+                                                      qs.get('errors', [''])[0] == '1', qs.get('at', [''])[0][:5],
+                                                      int(pg) if re.fullmatch(r'[0-9]{1,7}', pg) else 1,
+                                                      int(an) if re.fullmatch(r'[0-9]{1,9}', an) else None), ensure_ascii=False).encode(),
+                       'application/json; charset=utf-8', (('Cache-Control', 'no-store'),))
+            return
+        if p in ('/usage', '/usage/'):   # 토큰 · 계정 기록 화면 (1.0.46) — 진단 기록과 같은 규칙
+            if not self.local_page(navigate=True):
+                return
+            self.reply(200, usage_mod.page().encode(), 'text/html; charset=utf-8',
+                       (('Cache-Control', 'no-store'), ('X-Frame-Options', 'DENY'),
+                        ('Content-Security-Policy', "default-src 'self'; img-src 'self' data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'")))
+            return
+        if p == '/usage/data':
+            if not self.local_page():
+                return
+            qs = parse_qs(u.query)
+            if self.rx.usage:
+                usage_mod.kick(self.rx.dir, self.rx.usage_root)   # 열 때마다 뒤에서 한 번 — 기다리지 않는다
+            dn = qs.get('days', [''])[0]
+            self.reply(200, json.dumps(usage_mod.data(self.rx.dir, self.rx.project, self.rx.usage, qs.get('day', [''])[0][:10],
+                                                      int(dn) if re.fullmatch(r'[0-9]{1,3}', dn) else 0, __version__), ensure_ascii=False).encode(),
+                       'application/json; charset=utf-8', (('Cache-Control', 'no-store'),))
+            return
         self.send_error(404)
 
 
@@ -542,6 +606,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     # ── POST ────────────────────────────────────────
     def do_POST(self):
+        self.trace_origin()
         if self.path == '/inbox/say':
             self.inbox_say()
             return
@@ -561,6 +626,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if self.path == '/activity' and self.allowed():
             self.post_activity()
             return
+        if self.path == '/trace' and self.allowed():
+            self.post_trace()
+            return
         if self.path != '/ask' or not self.allowed():
             self.send_error(403)
             return
@@ -572,14 +640,17 @@ class Handler(http.server.BaseHTTPRequestHandler):
         except AskError as e:
             if not rx.keep:
                 rx.taken.release()
+            self.tr_emit('ask.reject', ok=False, st=e.code, why=e.reason)
             self.reply(e.code, json.dumps({'ok': False, 'reason': e.reason}).encode())
             return
         except Exception as e:     # noqa: BLE001 — 디스크 · 디코딩 등
+            self.tr_emit('rx.error', ok=False, st=500, why='save')
             if not rx.keep:
                 rx.taken.release()
             sys.stderr.write(f'문의를 저장하지 못했다: {e!r}\n')
             self.reply(500, b'{"ok":false,"reason":"save"}')
             return
+        rx.tracer.emit('ask.dup' if ask.get('dup') else 'ask.recv', id=ask['id'], cid=getattr(self, 'cid', None), ok=True)
         if ask.get('dup'):
             # 이미 받은 문의 — ASK 줄 · on-ask 를 다시 내지 않고, once 모드도 끝내지 않는다 (1.0.37)
             if not rx.keep:
@@ -664,7 +735,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return
         from . import say as say_mod
         with rx.write_lock:
-            r = say_mod.say(text, ask=ask, kind='완료', asks_dir=folder, notes=os.path.join(folder, 'notes.jsonl'), by='bar')
+            r = say_mod.say(text, ask=ask, kind='완료', asks_dir=folder, notes=os.path.join(folder, 'notes.jsonl'), by='bar', trace_on=False)
+        rx.tracer.emit('ask.done', id=ask, ok=bool(r['marked']), why='bar')
         self.json(200, {'ok': True, 'marked': r['marked']})
 
     def post_activity(self):
@@ -709,6 +781,50 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return
         self.json(200, {'ok': True, 'saved': good - dropped, 'bad': bad, 'dropped': dropped})
 
+    def trace_reject(self, code, reason):
+        """POST /trace 거절 — 기록 줄의 why 는 응답 reason 과 같다(json · shape · project · length · too-large · too-many), http-NNN 은 그 밖의 4xx"""
+        self.tr_emit('ask.reject', ok=False, st=code, why=reason)
+        self.json(code, {'ok': False, 'reason': reason})
+
+    def post_trace(self):
+        """POST /trace — 막대가 모은 진단 사건 묶음 (1.0.46). 하루 파일에 붙이고 {saved, bad}"""
+        rx = self.rx
+        if not rx.trace:
+            self.json(404, {'ok': False, 'reason': 'off'})
+            return
+        try:
+            length = int(self.headers.get('Content-Length') or 0)
+        except ValueError:
+            length = -1
+        if length < 0:
+            self.trace_reject(400, 'length')
+            return
+        if length > trace_mod.MAX_BODY:
+            self.trace_reject(413, 'too-large')
+            return
+        try:
+            body = body_loads(self.rfile.read(length) or b'{}')
+        except ValueError:
+            self.trace_reject(400, 'json')
+            return
+        now = datetime.datetime.now()
+        try:
+            rows, good, bad = trace_mod.rows_of(body, rx.project, int(now.timestamp() * 1000), records.origin_host(self.headers.get('Origin', '')))
+        except trace_mod.BodyError as e:
+            self.trace_reject(e.code, e.reason)
+            return
+        try:
+            lost = rx.tracer.accept(rows, trace_mod.bid_of(body), now)
+        except OSError as e:
+            sys.stderr.write(f'진단 기록을 쓰지 못했다: {e!r}\n')
+            self.tr_emit('rx.error', ok=False, st=500, why='save')
+            self.json(500, {'ok': False, 'reason': 'save'})
+            return
+        if lost is None:   # 같은 묶음을 다시 보냄 — 한 번만
+            self.json(200, {'ok': True, 'saved': 0, 'bad': 0, 'dup': True})
+            return
+        self.json(200, {'ok': True, 'saved': min(good, len(rows) - lost), 'bad': bad})
+
     def bar_star(self):
         """POST /star {ask, on} — 다시 보기 별표 (1.0.29). 이 프로젝트 · forge 기록의 문의만(--also 는 읽기만)"""
         rx = self.rx
@@ -739,12 +855,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
         try:
             ask = self.read_ask(rx.forge_dir)
         except AskError as e:
+            self.tr_emit('ask.reject', ok=False, st=e.code, why=e.reason)
             self.json(e.code, {'ok': False, 'reason': e.reason})
             return
         except Exception as e:     # noqa: BLE001
+            self.tr_emit('rx.error', ok=False, st=500, why='save')
             sys.stderr.write(f'forge 문의를 저장하지 못했다: {e!r}\n')
             self.json(500, {'ok': False, 'reason': 'save'})
             return
+        rx.tracer.emit('ask.dup' if ask.get('dup') else 'forge.recv', id=ask['id'], cid=getattr(self, 'cid', None), ok=True)
         if ask.get('dup'):
             self.json(200, {'ok': True, 'id': ask['id'], 'dup': True})
             return
@@ -781,6 +900,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         text = records.with_kind_line(text, kind)
         now = datetime.datetime.now()
         cid = body.get('cid') if records.valid_cid(body.get('cid')) else None
+        self.cid = cid
 
         def prepare():
             nonlocal text
@@ -894,7 +1014,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.json(403 if other else 404, {'ok': False, 'reason': 'read-only' if other else 'not-found'})
             return
         from . import say as say_mod
-        r = say_mod.say(text, ask=ask, kind=kind, asks_dir=rx.dir, notes=os.path.join(rx.dir, 'notes.jsonl'), by='inbox')
+        r = say_mod.say(text, ask=ask, kind=kind, asks_dir=rx.dir, notes=os.path.join(rx.dir, 'notes.jsonl'), by='inbox', trace_on=False)
+        rx.tracer.emit('note.say', id=ask, ok=True, why=trace_mod.SAY_WORD[kind])
+        if r['marked'] and kind in ('완료', '안 함'):
+            rx.tracer.emit('ask.done', id=ask, ok=True, why='inbox')
         self.json(200, {'ok': True, 'note': r['row'], 'marked': r['marked']})
 
 
@@ -999,8 +1122,12 @@ def serve(rx):
     try:
         with httpd:
             rx.write_run()
-            print(f'READY http://127.0.0.1:{rx.port} · 허용 {", ".join(rx.origins + (('local(이 컴퓨터 전부)',) if rx.any_local else ()))} · 기록 {rx.dir} · '
+            allowed = ', '.join(rx.origins + (('local(이 컴퓨터 전부)',) if rx.any_local else ()))   # f-string 안 같은 따옴표는 3.12+ 만 — 3.11 을 위해 밖에서
+            rx.tracer.emit('serve.start', ok=True, v=__version__, why=rx.mode())
+            print(f'READY http://127.0.0.1:{rx.port} · 허용 {allowed} · 기록 {rx.dir} · '
                   f'프로젝트 {rx.project or "-"} · {rx.mode()}', flush=True)
+            if rx.usage:
+                threading.Thread(target=usage_mod.loop, args=(rx.dir, rx.usage_root, stop), name='kokbar-usage-loop', daemon=True).start()
             if rx.link:
                 threading.Thread(target=link_loop, args=(rx, stop), daemon=True).start()
             try:
@@ -1009,6 +1136,9 @@ def serve(rx):
                 pass
     finally:
         stop.set()
+        rx.tracer.flush_rejects()
+        rx.tracer.emit('serve.stop', ok=True)
+        rx.tracer.finish()
         rx.remove_run()
         if main:
             signal.signal(signal.SIGTERM, old)

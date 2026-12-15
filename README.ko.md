@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/csh-caplanet/kokbar/actions/workflows/ci.yml/badge.svg)](https://github.com/csh-caplanet/kokbar/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![Python](https://img.shields.io/badge/python-3.8%2B%20kokbar%20%C2%B7%203.11%2B%20Atelier%2C%20kokjip-blue.svg)](#설치)
+[![Python](https://img.shields.io/badge/python-3.11%2B-blue.svg)](#설치)
 
 **화면에서 콕 짚고, 사진 붙이고, 한 줄 쓰면 — 고칠 사람에게 바로 갑니다.**
 
@@ -15,12 +15,13 @@
 도구마다 한 줄입니다. 의존성은 없습니다([uv](https://docs.astral.sh/uv/) 또는 [pipx](https://pipx.pypa.io/)).
 
 ```sh
-uvx --from "git+https://github.com/csh-caplanet/kokbar#subdirectory=kokbar" kokbar init
-uv tool install "git+https://github.com/csh-caplanet/kokbar#subdirectory=atelier"   # 명령: atelier
+uvx --from "git+https://github.com/csh-caplanet/kokbar#subdirectory=kokbar" kokbar version
 pipx install "git+https://github.com/csh-caplanet/kokbar#subdirectory=kokjip"       # 명령: kokjip
 ```
 
-판을 고정하려면 `#subdirectory` 앞에 `@kokbar-v1.0.17` · `@atelier-v0.1.0` · `@kokjip-v0.1.0` 을 붙입니다. 내려받아 `<도구>/bin/<도구>` 로 바로 써도 됩니다.
+판을 고정하려면 `#subdirectory` 앞에 `@kokbar-v1.0.17` · `@kokjip-v0.1.0` 을 붙입니다. 내려받아 `<도구>/bin/<도구>` 로 바로 써도 됩니다.
+
+**Atelier 는 설치할 꾸러미가 없습니다.** 이 저장소를 내려받아 `bin/kb` 로 씁니다(Python 3.11 이상, 표준 라이브러리만). 프로젝트 폴더에서 `<내려받은 폴더>/bin/kb init --project <이름> --origin <개발 화면 주소>` → `<내려받은 폴더>/bin/kb serve`.
 
 - macOS · Linux 를 지원합니다. **Windows 는 WSL2** 에서 도구와 앱을 돌리고 Windows 브라우저로 `http://localhost:<포트>` 를 엽니다.
 - **브라우저로 여는 Codespaces · Gitpod 는 지원하지 않습니다**(화면 주소가 `localhost` 가 아님). 데스크톱 VS Code 로 연결해 포트 전달을 씁니다.

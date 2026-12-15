@@ -111,7 +111,7 @@ class Settings:
            'on_ask': 'KOKBAR_ON_ASK', 'asks_dir': 'KOKBAR_ASKS_DIR', 'notes': 'KOKBAR_NOTES', 'hook': 'KOKBAR_HOOK',
            'forge_dir': 'KOKBAR_FORGE_DIR', 'on_forge': 'KOKBAR_ON_FORGE', 'sources': 'KOKBAR_SOURCES',
            'sources_file': 'KOKBAR_SOURCES_FILE', 'server_logs': 'KOKBAR_SERVER_LOGS', 'server_log_lines': 'KOKBAR_SERVER_LOG_LINES',
-           'activity': 'KOKBAR_ACTIVITY', 'link': 'KOKBAR_LINK'}
+           'activity': 'KOKBAR_ACTIVITY', 'link': 'KOKBAR_LINK', 'trace': 'KOKBAR_TRACE', 'trace_keep': 'KOKBAR_TRACE_KEEP', 'usage': 'KOKBAR_USAGE', 'project_dir': 'KOKBAR_PROJECT_DIR'}
     PATHS = {'dir', 'releases', 'asks_dir', 'notes', 'sources_file'}
 
     def __init__(self, start=None):

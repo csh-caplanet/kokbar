@@ -103,7 +103,11 @@ function mount(opts) {
     const LOG_KINDS = { error: '콘솔 오류', warn: '콘솔 경고', req: '실패한 요청', script: '스크립트 오류', link: '콕바 연결' };
     const logs = Object.fromEntries(Object.keys(LOG_KINDS).map((x) => [x, []]));
     let logSeq = 0;
-    const logPush = (kind, text, done) => { const a = logs[kind]; if ( ! a ) return; a.push({ n: ++logSeq, t: Date.now(), kind, text: done ? cpCut(text, LOG_LEN) : maskLog(text) });   // done — 이미 가린 줄(요청 줄은 주소만 가려 둔다. 다시 가리면 쿼리 규칙이 「→ 404」 까지 먹는다)
+    const logPush = (kind, text, done) => { const a = logs[kind]; if ( ! a ) return;
+    const tx = done ? cpCut(text, LOG_LEN) : maskLog(text), last = a[a.length - 1];
+    // 연결 로그는 같은 줄이 연달아 오면 한 줄로 — 「ping 실패 · … (×12)」 (1.0.46 K1, 끊긴 동안 40줄이 쌓였다)
+    if ( kind === 'link' && last && last.raw === tx ) { last.c = (last.c || 1) + 1; last.text = cpCut(tx, LOG_LEN - 8) + ' (×' + last.c + ')'; last.t = Date.now(); try { k.emit('log', kind); k.bar_onLog?.(); } catch (e) {} return; }
+    a.push({ n: ++logSeq, t: Date.now(), kind, text: tx, raw: kind === 'link' ? tx : undefined });   // done — 이미 가린 줄(요청 줄은 주소만 가려 둔다. 다시 가리면 쿼리 규칙이 「→ 404」 까지 먹는다)
     if ( a.length > LOG_N ) a.shift(); try { k.emit('log', kind); k.bar_onLog?.(); } catch (e) {} };
     k.logKinds = LOG_KINDS;
     k.log = logPush;
@@ -120,8 +124,8 @@ function mount(opts) {
     // 스크립트 오류 — 최근 5건을 「전체 복사」 에 싣는다
     const errors = [];
     const remember = (t) => { logPush('script', t); errors.push(cpCut(String(t ?? '').replace(/\s+/g, ' ').trim(), 160)); if ( errors.length > 5 ) errors.shift(); };
-    k.on(window, 'error', (e) => { if ( e.message ) remember(`${e.message}${e.filename ? ` (${e.filename.split('/').pop()}:${e.lineno})` : ''}`); });
-    k.on(window, 'unhandledrejection', (e) => remember('Promise 거부: ' + (e.reason?.message ?? e.reason)));
+    k.on(window, 'error', (e) => { if ( /kokbar[^/]*\.js/.test(String(e.filename || '')) ) k.trErr?.(e.error, 'script'); if ( e.message ) remember(`${e.message}${e.filename ? ` (${e.filename.split('/').pop()}:${e.lineno})` : ''}`); });
+    k.on(window, 'unhandledrejection', (e) => { if ( /kokbar[^\s/]*\.js/.test(String(e.reason?.stack || '')) ) k.trErr?.(e.reason, 'promise'); remember('Promise 거부: ' + (e.reason?.message ?? e.reason)); });
     // 실패한 요청 · 콘솔 오류 (1.0.29 — Marker.io 의 콘솔 · 네트워크 기록, claude · codex · gemini 합의) — 최근 5건씩, 민감값은 *** 로
     const reqs = [], cons = [], reqTimes = [];   // reqTimes (1.0.41) — 실패한 요청 시각 최근 5개, 보내기에 fails 로 (서버 로그 꼬리)
     const SECRET_Q = /([?&](?:[\w-]*(?:token|key|secret|pass(?:word)?|auth|session|sig|code|email|phone|tel)[\w-]*))=([^&#]*)/gi;
@@ -159,7 +163,7 @@ function mount(opts) {
             if ( (k.pingOkSeq || 0) > q && ! k.wrongProject && (k.lostAt || 0) < (k.pingOkAt || 0) ) return Promise.resolve(true);
             if ( sameRun && sameSeq > q ) return sameRun;
             sameSeq = k.sendSeq = (k.sendSeq || 0) + 1;
-            const run = Promise.resolve().then(() => k.ping(sameSeq)).then((ok) => { if ( sameRun === run ) sameRun = null; return ok; }, (e) => { if ( sameRun === run ) sameRun = null; throw e; });
+            const run = Promise.resolve().then(() => k.ping(sameSeq, true)).then((ok) => { if ( sameRun === run ) sameRun = null; return ok; }, (e) => { if ( sameRun === run ) sameRun = null; throw e; });
             sameRun = run;
             return run;
         };
@@ -291,6 +295,69 @@ function mount(opts) {
         `종류: ${kind}`,
         `요청: ${c && /^[\w-]+$/.test(c.id) && ! ['pick', 'ops'].includes(c.id) ? `[카드 ${c.id}] ` : ''}${text}`].join('\n');
 
+    // 진단 기록 (trace, 1.0.46) — 「일이 제대로 흘렀나 · 어디서 어긋났나」: bar.mount · conn.up/down · send.ok/fail · chat.gap · bar.error 를 링 버퍼(200)에 쌓아 10초마다 · 탭 숨김 · pagehide 때 수신기 POST /trace.
+    //   /ping caps 에 trace 가 있을 때만(없으면 쌓지도 않는다). 끊겨 있는 동안은 들고 있다가 conn.up 뒤에 — 넘치면 오래된 것부터 버리고 lost. 같은 bid 로 다시 보내면 수신기가 두 번 붙이지 않는다.
+    //   글 · 입력 값 · 주소 · 예외 메시지는 싣지 않는다(예외는 이름만). Atelier v1(lite)도 caps 에 trace 가 있으면 <askUrl>/trace 로 — 활동 기록과 달리 LITE_OFF 에 없다. 끄기: mount({ trace: false }) · data-trace="off" · preset trace:false
+    const trOff = opts.trace !== undefined ? opts.trace === false || opts.trace === 'off' : P.trace === false;
+    const tb = trBuf();
+    let trFly = false, trHalt = false, trMountEv = null;
+    k.traceServer = null;   // null = 아직 모름(ping 전) · false = 안 보냄(옛 수신기 · caps 에 trace 없음 · 끔) · true = 보냄
+    k.trBuf = tb;
+    const trWant = () => ! trOff && k.traceServer !== false;
+    const trReset = () => { tb.q.length = 0; tb.lost = 0; tb.pend = null; trMountEv = null; };
+    k.trace = (ev, f) => { if ( trWant() ) trPush(tb, { bt: Date.now(), ev, ...f }); };
+    const trWord = (t, max) => String(t ?? '').toLowerCase().replace(/[^a-z0-9.-]/g, '').slice(0, max || 40);
+    // 막대 자기 코드 예외 — 이름만(메시지 · 스택은 싣지 않는다)
+    k.trErr = (e, why) => k.trace('bar.error', { ok: false, why: trWord(e?.name) || why || 'error' });
+    // 보내기 결과 — err 가 없으면 send.ok, 있으면 send.fail(HTTP 면 st · 수신기 이유 낱말, 아니면 kind)
+    k.trSend = (cid, ms, err) => err
+        ? k.trace('send.fail', { cid, ok: false, ...(err.status ? { st: err.status } : {}), why: trWord(err.reason) || trWord(err.kind) || 'error', ms })
+        : k.trace('send.ok', { cid, ok: true, st: 200, ms });
+    // 연결 바뀜 — st: up · down · wrong · wait(처음 · 기록 안 함). 이유 낱말: project · nonce · timeout · offline · send · refused
+    k.trConn = (st, why, cause) => {
+        if ( st === 'up' ) return k.trace('conn.up', { ok: true });
+        if ( st === 'wrong' ) return k.trace('conn.down', { ok: false, why: 'project' });
+        if ( st !== 'down' ) return;
+        const w = String(why || '');
+        k.trace('conn.down', { ok: false, why: cause === 'origin' ? 'origin' : cause === 'timeout' ? 'timeout' : /옛 응답/.test(w) ? 'nonce' : /네트워크/.test(w) ? 'offline' : /보내기 실패/.test(w) ? 'send' : 'refused' });
+    };
+    // /ping 이 성공할 때마다 — caps 에 trace 가 있나. 처음이면 bar.mount 에 수신기 판이 다른 때만 why=server-<판>
+    k.trPing = (i) => {
+        const caps = Array.isArray(i?.caps) ? i.caps : typeof i?.caps === 'string' ? i.caps.split(',').map((x) => x.trim()) : [];
+        if ( trMountEv ) { const sv = trWord(i?.server, 32); if ( sv && sv !== trWord(VERSION, 32) ) trMountEv.why = 'server-' + sv; trMountEv = null; }
+        k.traceServer = ! trOff && ! trHalt && caps.includes('trace');
+        if ( ! k.traceServer ) trReset();
+    };
+    // mode: false = 10초 묶음 · 'hide' = 탭 숨김(keepalive) · 'leave' = pagehide(keepalive, 날아가는 묶음도 같은 본문으로 다시 — 수신기가 bid 로 거른다)
+    k.trFlush = (mode) => {
+        if ( ! k.ask || k.traceServer !== true || k.wrongProject || ! k.linked ) return Promise.resolve(false);
+        const leave = mode === 'leave';
+        if ( trFly && ! leave ) return Promise.resolve(false);
+        const batch = trNext(tb);
+        if ( ! batch ) return Promise.resolve(false);
+        const body = JSON.stringify({ project: cfg.project || undefined, bid: batch.bid, events: batch.events, lost: batch.lost || undefined });
+        const url = k.ask + '/trace';
+        if ( leave ) { try { fetch(url, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body, keepalive: true }).catch(() => {}); } catch (e) {} return Promise.resolve(true); }
+        trFly = true;
+        return fetch(url, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body, keepalive: !! mode, ...(mode ? {} : { signal: AbortSignal.timeout(8000) }) })
+            .then(async (r) => {
+                if ( r.ok ) { trDone(tb, batch); return true; }
+                const why = (await r.json().catch(() => ({})))?.reason;
+                if ( r.status === 404 && why === 'off' ) { trDone(tb, batch); k.traceServer = false; trReset(); return false; }   // 수신기가 껐다 — 다시 켜질 때까지 모으지 않는다
+                if ( r.status === 409 ) { trDone(tb, batch); trHalt = true; k.traceServer = false; trReset(); return false; }   // 다른 프로젝트 — 이 화면에서는 더 보내지 않는다
+                if ( r.status < 500 ) trDone(tb, batch);   // 그 밖 4xx 는 다시 보내도 같다 — 버린다. 5xx · 끊김은 남겨 같은 bid 로 다시
+                return false;
+            }, () => false)
+            .finally(() => { trFly = false; if ( ! tb.pend && tb.q.length >= 100 && ! mode ) setTimeout(() => k.trFlush(false), 300); });
+    };
+    if ( ! trOff ) {
+        k.trace('bar.mount', { ok: true, v: VERSION }); trMountEv = tb.q[tb.q.length - 1] || null;
+        k.on(document, 'visibilitychange', () => { if ( document.visibilityState === 'hidden' ) k.trFlush('hide'); });
+        k.on(window, 'pagehide', () => k.trFlush('leave'));
+        const trT = setInterval(() => k.trFlush(false), 10000);
+        k.keep(() => clearInterval(trT));
+    }
+
     // 활동 기록 (1.0.43, csh 「클릭 · 활동량 기록 로그 보기」) — 누른 요소 · 이동 · 키 · 스크롤 횟수 · 탭 보임을 모아 10초마다 · pagehide 때 수신기 POST /activity.
     //   모으는 칸 · 안 모으는 칸은 util.js 활동 기록 절. 수신기 /ping 의 activity 가 true 일 때만 보낸다(false 면 버퍼를 비우고 그만 모음).
     //   끊기면 최대 ACT_MAX(500)건까지 들고 있다가 다음에 — 넘치면 오래된 것부터 버리고 버린 수를 묶음에 적는다. 끄기: mount({ activity: false }) · data-activity="off" · preset activity:false
@@ -405,7 +472,8 @@ function mount(opts) {
         // draft_seq (1.0.20) — 수신기가 문의를 받으면 그 자리(draft: ask · chat, 이어 묻기는 fu-<id>)의 사진 초안을 지우고 이보다 옛 저장은 버린다
         const t0 = Date.now();   // 보내기 직전 시각 — 응답이 늦어도 이어 묻기 시각이 완료보다 뒤로 밀리지 않게 (codex 1.0.37 7차)
         // fails (1.0.41 서버 로그 꼬리) — 최근 실패한 요청 시각(ms). 수신기가 설정된 서버 로그에서 그 시각 근처 줄을 붙인다
-        const res = await postTo('/ask', { ...body, cid: body.cid || k.cid(), draft_seq: k.draft.seq(), ...(reqTimes.length ? { fails: reqTimes.slice() } : {}) }, confirm);
+        const cid = body.cid || k.cid(), res = await postTo('/ask', { ...body, cid, draft_seq: k.draft.seq(), ...(reqTimes.length ? { fails: reqTimes.slice() } : {}) }, confirm).catch((e) => { k.trSend?.(cid, Date.now() - t0, e); throw e; });
+        k.trSend?.(cid, Date.now() - t0, null);   // 진단 기록 — send.ok / send.fail
         // 이어 묻기를 보낸 때를 초까지 적어 둔다 — 기록 시각은 분까지라 같은 분의 세션 완료와 앞뒤를 못 가린다 (codex 1.0.37 6차)
         { const f = String(body.text || '').match(/\[이어서 ([0-9a-f]+)\]/); if ( f ) try { localStorage.setItem('kokbar:fu-at:' + f[1], String(t0)); } catch (e) {} }
         k.emit('sent', body);
@@ -496,15 +564,20 @@ function mount(opts) {
     k.linkAt = 0; k.lostAt = 0; k.pingOkAt = 0; k.pingOkSeq = 0; k.pingOk = false; k.linkWhy = ''; k.wrongProject = '';
     // 끊김 뒤에는 /ping 성공만 되살린다 — 보내기만 막힌 때 같은 때 받은 다른 성공(사진 초안 저장 등)이 끊김을 바로 지우지 않게
     let needPing = false;
+    let shownWhy = '', backoffMs = 0, probeAt = 0, probeCause = '', probeRun = null;
+    const WHY_ORIGIN = '이 화면 주소가 허용 목록에 없음 — kokbar.toml allow-origin', WHY_DOWN = '수신기가 응답하지 않음';
+    k.whyOrigin = WHY_ORIGIN;
     let pingN = 0, pingSent = 0, pingLive = 0, retryT = 0, retryN = 0, lastTick = Date.now();
     const linkState = () => k.pingOk && k.linkAt > k.lostAt && Date.now() - k.linkAt < LINK_FRESH ? 'up' : k.wrongProject ? 'wrong' : k.linked === null && ! k.lostAt ? 'wait' : 'down';
     const paintLinkNow = () => {
         const st = linkState(), ok = st === 'up';
-        if ( st === k.linkSt ) return ok;
-        const was = k.linkSt; k.linkSt = st;
+        if ( st === k.linkSt ) { if ( st === 'down' && shownWhy !== k.linkWhy ) { shownWhy = k.linkWhy; k.bar?.paintLink(false, st, k.wrongProject); } return ok; }   // 끊김 이유가 뒤늦게 밝혀지면 안내만 다시 그린다
+        const was = k.linkSt; k.linkSt = st; shownWhy = k.linkWhy;
         if ( st === 'wait' ) return ok;
         logPush('link', st === 'up' ? (was === 'down' || was === 'wrong' ? '다시 연결됨' : '연결됨') + (k.server ? ' · 수신기 ' + k.server : '') : st === 'wrong' ? '다른 프로젝트 수신기: ' + k.wrongProject : '연결 끊김 · ' + (k.linkWhy || '응답 없음'));
+        k.trConn?.(st, k.linkWhy, k.pingCause);   // 진단 기록 — conn.up / conn.down
         if ( ok !== k.linked || was === 'wrong' || st === 'wrong' ) { k.linked = ok; k.bar?.paintLink(ok, st, k.wrongProject); k.emit('link', ok); }
+        if ( ok ) setTimeout(() => k.trFlush?.(false), 0);   // 끊겨 있는 동안 들고 있던 기록을 다시 연결되면 바로
         if ( ok && (was === 'wrong' || was === 'down') ) setTimeout(() => k.pull?.(), 0);   // 다른 프로젝트 · 끊김에서 돌아오면 바로 읽는다(30초 주기를 기다리지 않게, 1.0.42 F204)
         if ( ! ok ) { if ( was === 'up' ) k.sr(st === 'wrong' ? '콕바 — 다른 프로젝트의 수신기입니다' : '콕바 연결 끊김 · 다시 시도 중'); k.lostRetry(); }
         else { retryN = 0; clearTimeout(retryT); retryT = 0; }
@@ -512,7 +585,7 @@ function mount(opts) {
     };
     k.lostRetry = () => {
         if ( retryT || ! k.ask ) return;
-        const ms = Math.min(5000, 1000 * 2 ** Math.min(retryN++, 3));
+        const ms = backoffMs = Math.min(15000, 1000 * 2 ** Math.min(retryN++, 4));   // 1 → 2 → 4 → 8 → 15초 — 끊긴 동안 계속 늘어난다(1.0.46 K1: 30초에 53번 묻던 것)
         retryT = setTimeout(() => { retryT = 0; if ( document.visibilityState === 'visible' ) k.ping(); else k.lostRetry(); }, ms);
     };
     k.linkSeen = (s0, r, m, u) => {
@@ -527,7 +600,8 @@ function mount(opts) {
         // 보내기 실패(네트워크 오류 · 시간 초과)는 그사이 다른 성공이 있었어도 끊김 — 사람은 복사로 넘어간다 (claude 1.0.39 게이트 1차)
         if ( send ) return k.sendFailed();
         if ( k.linkAt > s0 ) return;   // 이 요청을 보낸 뒤 이미 다른 성공이 있었다 — 옛 실패
-        if ( ! /\/ping(?:[?#]|$)/.test(String(u)) ) { k.ping(); return; }   // 확인부터 — /ping 도 실패하면 그때 끊김
+        if ( ! /\/ping(?:[?#]|$)/.test(String(u)) ) { k.ping(); return; }   // 확인부터 — /ping 도 실패하면 그때 끊김 (끊긴 뒤에는 늘어나는 간격이 막는다)
+        if ( pingLive ) return;   // 돌고 있는 확인(k.ping)이 원인까지 밝혀 끊김을 그린다
         k.lostAt = Math.max(k.lostAt, s0 + 1); k.linkWhy = '응답 없음'; needPing = true;
         paintLinkNow();
     };
@@ -536,7 +610,8 @@ function mount(opts) {
     // 응답 머리가 다른 프로젝트 (1.0.41, F152) — ping 을 기다리지 않고 바로 「다른 프로젝트」. 다음 ping 이 이 프로젝트면 풀린다
     k.wrongSeen = (p, s0) => { k.pingOk = false; k.wrongProject = String(p || '(이름 없음)'); k.lostAt = Math.max(k.lostAt, s0 + 1); k.linkWhy = '다른 프로젝트'; needPing = true; paintLinkNow(); };
     // 연결 확인 — 3초 안에 답이 없으면 끊김. 프로젝트를 정했으면 수신기도 같은 이름이어야 한다. 늦게 온 옛 확인은 표시를 안 바꾼다(순번)
-    k.ping = async (seq) => {
+    k.ping = async (seq, force) => {
+        if ( ! force && k.lostAt && ! k.pingOk && backoffMs && Date.now() - pingSent < backoffMs ) { k.lostRetry(); return false; }   // 끊긴 동안 넘쳐 묻지 않는다 — 정해진 간격이 지나야(사람이 한 일 · 시계 깨어남은 force)
         const n = ++pingN, s0 = Date.now(), q0 = typeof seq === "number" ? seq : (k.sendSeq = (k.sendSeq || 0) + 1);   // 보낸 차례 — 머리 없는 GET 확인 묶기(F211)
         pingSent = s0;
         let ok = false, wrong = '', fake = false;
@@ -549,13 +624,24 @@ function mount(opts) {
             fake = !! i && (i.n !== undefined ? i.n !== nonce : vcmp(String(i.server || '0'), '1.0.42') >= 0);
             const tool = fake ? '' : pingTool(i);
             ok = !! tool && (! cfg.project || i.project === cfg.project);
-            if ( ok ) { k.host = tool; k.server = String(i.server || ''); k.activityServer = i.activity === true && ! k.lite?.(); if ( ! k.activityServer ) k.actReset?.(); k.atlPing?.(i.atelier === true); }   // 활동 기록 (1.0.43) — 옛 수신기 · --activity off 면 안 보내고 쌓지도 않는다
+            if ( ok ) { probeCause = ''; probeAt = 0; k.host = tool; k.server = String(i.server || ''); k.activityServer = i.activity === true && ! k.lite?.(); if ( ! k.activityServer ) k.actReset?.(); k.atlPing?.(i.atelier === true); k.pingCause = ''; k.trPing?.(i); }   // 활동 기록 (1.0.43) — 옛 수신기 · --activity off 면 안 보내고 쌓지도 않는다
             else if ( ! fake ) wrong = tool ? String(i.project || '(이름 없음)') : '(콕바 아님)';
-        } catch (e) {} finally { if ( k.ask ) pingLive--; }
+        } catch (e) {
+            k.pingCause = e?.name === 'TimeoutError' || e?.name === 'AbortError' ? 'timeout' : '';
+            // 닿는데 브라우저가 막은 것(허용 안 된 주소) vs 수신기가 없는 것 — CORS 실패는 둘 다 TypeError 라 읽기 없는 요청(no-cors)으로 한 번 더 본다. 10초에 한 번만
+            if ( e?.name === 'TypeError' ) {
+                if ( Date.now() - probeAt > 10000 ) {
+                    probeAt = Date.now();
+                    probeRun = (async () => { try { await (k.rawFetch || window.fetch).call(window, k.ask + '/trace?probe=1', { mode: 'no-cors', cache: 'no-store', signal: AbortSignal.timeout(2000) }); probeCause = 'origin'; } catch (x) { probeCause = 'down'; } })();
+                }
+                await probeRun;   // 같은 때 도는 다른 확인도 같은 결과를 기다린다
+                k.pingCause = probeCause;
+            }
+        } finally { if ( k.ask ) pingLive--; }
         if ( n !== pingN ) return ok;
-        if ( ! ok || ! k.pingOk ) logPush('link', ok ? 'ping 성공 · ' + (Date.now() - s0) + 'ms' : 'ping 실패' + (wrong ? ' · 다른 프로젝트 ' + wrong : fake ? ' · 옛 응답(서비스 워커 캐시 등 — 수신기가 답한 것이 아님)' : ' · 응답 없음'));   // 성공은 끊김 뒤 첫 번만(4초마다 쌓이지 않게)
+        if ( ! ok || ! k.pingOk ) logPush('link', ok ? 'ping 성공 · ' + (Date.now() - s0) + 'ms' : 'ping 실패' + (wrong ? ' · 다른 프로젝트 ' + wrong : fake ? ' · 옛 응답(서비스 워커 캐시 등 — 수신기가 답한 것이 아님)' : ' · ' + (k.pingCause === 'origin' ? WHY_ORIGIN : k.pingCause === 'down' ? WHY_DOWN : '응답 없음')));   // 성공은 끊김 뒤 첫 번만(4초마다 쌓이지 않게)
         k.pingOk = ok; k.wrongProject = wrong;
-        if ( ! ok ) { k.lostAt = Math.max(k.lostAt, s0 + 1); k.linkWhy = wrong ? '다른 프로젝트' : fake ? '옛 응답(서비스 워커 캐시 등)' : '응답 없음'; needPing = true; }
+        if ( ! ok ) { k.lostAt = Math.max(k.lostAt, s0 + 1); k.linkWhy = wrong ? '다른 프로젝트' : fake ? '옛 응답(서비스 워커 캐시 등)' : k.pingCause === 'origin' ? WHY_ORIGIN : k.pingCause === 'down' ? WHY_DOWN : '응답 없음'; needPing = true; }
         else if ( s0 > k.lostAt ) { needPing = false; if ( s0 > k.linkAt ) k.linkAt = s0; k.pingOkAt = Math.max(k.pingOkAt || 0, s0); k.pingOkSeq = Math.max(k.pingOkSeq || 0, q0); }   // 끊김보다 뒤에 보낸 확인만 되살린다 · 머리 없는 GET 확인 묶기(F211)가 이 때를 쓴다
         if ( ! paintLinkNow() ) k.lostRetry();   // 끊긴 동안은 실패마다 다음 시도를 잡는다(1 → 2 → 4 → 5초)
         return ok;
@@ -564,12 +650,12 @@ function mount(opts) {
     k.linkTick = () => {
         const now = Date.now(), gap = now - lastTick; lastTick = now;
         if ( document.visibilityState !== 'visible' ) return;
-        if ( gap > 3000 || (! pingLive && ((k.linkSt === 'up' && now - k.linkAt > LINK_IDLE) || now - pingSent > 10000)) ) k.ping();
+        if ( gap > 3000 ) k.ping(undefined, true); else if ( (! pingLive && ((k.linkSt === 'up' && now - k.linkAt > LINK_IDLE) || now - pingSent > 10000)) ) k.ping();
         paintLinkNow();
     };
     k.on(window, 'offline', () => { k.lostAt = Date.now(); k.linkWhy = '네트워크 끊김'; needPing = true; paintLinkNow(); });
-    k.on(window, 'online', () => k.ping());
-    k.on(window, 'pageshow', (e) => { if ( e.persisted ) k.ping(); });   // 뒤로 가기 캐시에서 돌아옴 — 멈춰 있던 동안의 표시를 믿지 않는다
+    k.on(window, 'online', () => k.ping(undefined, true));
+    k.on(window, 'pageshow', (e) => { if ( e.persisted ) k.ping(undefined, true); });   // 뒤로 가기 캐시에서 돌아옴 — 멈춰 있던 동안의 표시를 믿지 않는다
 
     // ── 보낸 뒤 표시 — 처리 중(내 문의 중 답 · 완료가 없고 30분 안) → 답 옴(6초) → 평소. 빨강은 수신기가 응답하지 않을 때만
     const sent = { state: '', pending: 0, was: new Set(), doneT: 0 };
@@ -603,7 +689,7 @@ function mount(opts) {
         // notesOk — 이번 차례 받기가 됐는지. 업무 완료 알림은 이것이 참일 때만 열린 id 를 지운다 (codex 1.0.38 3차 P1)
         //   notesAt — 받기를 시작한 시각(성공했을 때만). 업무가 done 으로 보인 뒤에 시작한 받기인지 본다 (codex 1.0.38 4차)
         //   notesTry — 받기를 시작한 시각(성공 · 실패 모두). 막대가 실패한 받기를 한 번씩 세어 물러선다 (claude 1.0.38 8차 P3)
-        if ( cfg.notesUrl ) { const t0 = Date.now(); k.notesTry = t0; try { const j = await getJSON(cfg.notesUrl); k.notes = Array.isArray(j?.notes) ? j.notes : []; k.notesOk = Array.isArray(j?.notes); if ( k.notesOk ) k.notesAt = t0; } catch (e) { if ( e?.kokbarWrong ) return k.notes; k.notes = []; k.notesOk = false; } }   // 다른 프로젝트 수신기면 받은 것을 그대로 둔다 (1.0.41, F152)
+        if ( cfg.notesUrl ) { const t0 = Date.now(); k.notesTry = t0; try { const j = await getJSON(cfg.notesUrl); k.notes = Array.isArray(j?.notes) ? j.notes : []; k.notesOk = Array.isArray(j?.notes); if ( k.notesOk ) k.notesAt = t0; } catch (e) { if ( e?.kokbarWrong ) return k.notes; k.notes = []; k.notesOk = false; if ( k.linked ) k.trace?.('chat.gap', { ok: false, why: 'notes' }); } }   // 다른 프로젝트 수신기면 받은 것을 그대로 둔다 (1.0.41, F152)
         k.info = askInfo(k.asks, k.notes, k.checked);
         // 진행 중 문의가 있을 때만 확인 기록을 읽는다(없는 페이지에 헛걸음 · 404 를 남기지 않게). 못 읽으면 비운다 — 옛 확인을 붙들고 있지 않는다
         if ( cfg.checkedUrl && Object.values(k.info).some((x) => x.doing) ) {
@@ -618,7 +704,7 @@ function mount(opts) {
         pulling = true;
         try {
             let ok = false, asks = [];
-            try { asks = (await getJSON(k.ask + '/history?limit=' + (cfg.chat ? 500 : 60))).items || []; ok = true; k.asks = asks; } catch (e) { if ( e?.kokbarWrong ) return; }
+            try { asks = (await getJSON(k.ask + '/history?limit=' + (cfg.chat ? 500 : 60))).items || []; ok = true; k.asks = asks; } catch (e) { if ( e?.kokbarWrong ) return; if ( k.linked ) k.trace?.('chat.gap', { ok: false, why: 'history' }); }
             const notes = await k.pullNotes();
             track(ok, asks, notes);
             k.bar?.decorate();
@@ -752,7 +838,7 @@ const fromTag = (s) => {
     let origin = '';
     try { origin = s.src ? new URL(s.src, location.href).origin : ''; } catch (e) {}
     const o = { project: d.project, preset: d.preset, askUrl: d.askUrl, origin, chat: d.chat !== 'off', globalPaste: d.globalPaste, chatNotes: d.chatNotes, chatTitle: d.chatTitle,
-        historyUrl: d.historyUrl, checkedUrl: d.checkedUrl, screen: d.screen, mount: d.mount, align: d.align, label: d.label, nonce: d.nonce || s.nonce, actions: d.actions, activity: d.activity,
+        historyUrl: d.historyUrl, checkedUrl: d.checkedUrl, screen: d.screen, mount: d.mount, align: d.align, label: d.label, nonce: d.nonce || s.nonce, actions: d.actions, activity: d.activity, trace: d.trace,
         hosts: d.hosts ? d.hosts.split(',').map((h) => h.trim()).filter(Boolean) : undefined };
     Object.keys(o).forEach((key) => o[key] === undefined && delete o[key]);
     const go = () => mount(o);

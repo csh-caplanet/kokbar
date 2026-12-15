@@ -13,17 +13,17 @@ flowchart LR
 ## 세 단계
 
 ```sh
-# 1. 붙이기 — 스택을 알아내 개발 환경에서만 켜지는 토막을 kokbar:start / kokbar:end 사이에 넣는다
-kokbar init
+# 1. 붙이기 — 스택(html · react · next)에 맞는 토막을 찍어 개발 환경에서만 켜지는 레이아웃에 붙여 넣는다
+kokbar snippet html
 
-# 2. 수신기 켜기 (init 이 만든 kokbar.toml 을 읽는다)
+# 2. 수신기 켜기 (지금 폴더에 kokbar.toml 이 있으면 읽는다)
 kokbar serve
 
 # 3. 확인
-kokbar doctor --app .
+kokbar doctor
 ```
 
-개발 서버를 열면 화면 위에 작은 막대가 뜬다. 되돌리기는 `kokbar init --undo`.
+개발 서버를 열면 화면 위에 작은 막대가 뜬다. 되돌리기는 붙여 넣은 토막을 지우면 된다.
 
 AI 에게 맡길 때는 **「이 프로젝트에 콕바 붙여줘」** 라고 하면 된다 — AI 가 따르는 순서는 [AGENTS.md](AGENTS.md).
 
@@ -36,7 +36,7 @@ AI 에게 맡길 때는 **「이 프로젝트에 콕바 붙여줘」** 라고 �
 | Docker (수신기만) | `docker compose up -d` |
 | Claude Code 플러그인 | `/plugin marketplace add csh-caplanet/kokbar` → `/plugin install kokbar` |
 
-`python3` 3.8 이상만 있으면 된다. 패키지 · 빌드 · CDN 이 없다.
+`python3` 3.11 이상(또는 `node` 16 이상)만 있으면 된다. 패키지 · 빌드 · CDN 이 없다.
 
 ## 보안 기본값
 
@@ -53,7 +53,7 @@ AI 에게 맡길 때는 **「이 프로젝트에 콕바 붙여줘」** 라고 �
 
 ## 스택
 
-`kokbar init` · `kokbar snippet <스택>` · [docs/recipes](docs/recipes/README.md):
+`kokbar snippet <html|react|next>` 가 토막을 찍는다. 다른 스택은 같은 `<script>` 한 줄을 직접 붙인다:
 순수 HTML · React(Vite) · Next.js(app · pages) · Vue(Vite) · Nuxt · SvelteKit · Astro · Angular · Remix / React Router 7 ·
 Laravel Blade · Django · Rails · Express(EJS) · Flask / Jinja · WordPress · Spring Thymeleaf · ASP.NET Razor · Go `html/template` · 순수 PHP.
 

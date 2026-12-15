@@ -18,6 +18,8 @@ if str(CORE) not in sys.path:
 
 from devhub import config  # noqa: E402
 
+os.environ.setdefault('KOKBAR_USAGE', 'off')   # kb say 가 이 컴퓨터의 실제 대화 기록을 훑지 않게 (test_usage.py 만 켠다 · HOME 도 임시로 돌린다)
+
 _lo, _hi = (int(x) for x in os.environ.get('DEVHUB_TEST_PORTS', '8792-8795').split('-'))
 PORTS = range(_lo, _hi + 1)   # 8790 · 8791 · 8796 · 8797 은 다른 프로그램이 쓴다
 ORIGIN = 'http://127.0.0.1:8799'   # 시험용 허용 출처 (실제로 뜨는 서버는 없다)

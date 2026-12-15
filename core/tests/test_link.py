@@ -369,12 +369,17 @@ class LinkTest(LinkCase):
         # 틀린 상태 → 400 error state (hook 이 2 로 끝낸다)
         st, _, d = self.req('POST', f'/__at/boards/b1/cards/kq-{kid}/state', {'state': '없는 상태', 'note_id': 'n-0002'}, token=True)
         self.assertEqual((st, d.get('error')), (400, 'state'))
-        # 원천에 없는 kq- 카드 — 만든 뒤 적용
+        # 콕바 기록에도 원천에도 없는 kq- 카드 — 유령 카드를 만들지 않고 404 (2026-12-11 A11. 옛 기대는 「만든 뒤 적용」 이었다)
         kid2 = 'feedbeef0001'
         st, _, d = self.req('POST', f'/__at/boards/b1/cards/kq-{kid2}/state', {'state': '확인대기', 'note_id': 'n-0003', 'ask': kid2}, token=True)
+        self.assertEqual(st, 404, d)
+        self.assertNotIn('kq-' + kid2, self.cards())
+        self.assertNotIn('kq-' + kid2, self.hub.store.card_states('b1'))
+        # 콕바 기록에 있는 문의면 받은 칸 카드를 만든 뒤 적용
+        kid3 = self.fake.add_ask('기록에는 있는 문의')
+        st, _, d = self.req('POST', f'/__at/boards/b1/cards/kq-{kid3}/state', {'state': '확인대기', 'note_id': 'n-0004', 'ask': kid3}, token=True)
         self.assertEqual(st, 200, d)
-        self.assertIn('kq-' + kid2, self.cards())
-        self.assertEqual(self.hub.store.card_states('b1')['kq-' + kid2]['state'], '확인대기')
+        self.assertEqual(self.hub.store.card_states('b1')['kq-' + kid3]['state'], '확인대기')
         # kq- 가 아닌 없는 카드는 그대로 404
         self.assertEqual(self.req('POST', '/__at/boards/b1/cards/zz/state', {'state': '확인대기'}, token=True)[0], 404)
         # 토큰 · 출처 없음 = 403

@@ -566,5 +566,40 @@ if ( u.feedNotice ) {
         check('10 LITE_OFF = /draft · /done · /activity · /context', Array.isArray(u.LITE_OFF) && ['/draft', '/done', '/activity', '/context'].every((x) => u.LITE_OFF.includes(x)), u.LITE_OFF);
     }
 }
+// 14 진단 기록 (trace, 1.0.46 명세 4절) — 막대 사건 버퍼: 칸 허용 목록 · 같은 상태 묶기(n) · 링 버퍼 200(오래된 것부터 버리고 lost) · 묶음 bid
+{
+    const names = ['TR_MAX', 'trBuf', 'trPush', 'trClean', 'trNext', 'trDone'];
+    const has = (n) => vm.runInContext(`typeof ${n} !== 'undefined'`, ctx);
+    const miss = names.filter((n) => ! has(n));
+    check('14 함수 있음', ! miss.length, miss);
+    if ( ! miss.length ) {
+        const T = {}; names.forEach((n) => { T[n] = vm.runInContext(n, ctx); });
+        check('14 TR_MAX = 200', T.TR_MAX === 200, T.TR_MAX);
+        const c = T.trClean({ bt: 1765432100123, ev: 'send.fail', cid: 'c-ab_1', ok: false, st: 503, why: 'busy', ms: 12, v: '1.0.45', n: 2, text: '문의 글', url: 'http://x/?q=1', email: 'a@b.co' });
+        check('14 trClean 허용 칸만', c && Object.keys(c).sort().join() === 'bt,cid,ev,ms,n,ok,st,v,why', c);
+        check('14 trClean 모르는 ev 는 버림', T.trClean({ bt: 1, ev: 'ask.recv', ok: true }) === null && T.trClean({ bt: 1, ev: 'x' }) === null && T.trClean(null) === null);
+        const w = T.trClean({ bt: 1, ev: 'send.fail', cid: 'bad id!', why: 'Network Error: user@x.com', st: '503', ms: -1, n: 1.5, v: 'x'.repeat(30) });
+        check('14 trClean 모양 틀린 칸은 뺀다(cid · why · 숫자 · v)', w && ! ('cid' in w) && ! ('why' in w) && ! ('st' in w) && ! ('ms' in w) && ! ('n' in w) && ! ('v' in w), w);
+        const b = T.trBuf();
+        T.trPush(b, { bt: 1, ev: 'conn.down', ok: false, why: 'refused' }); T.trPush(b, { bt: 2, ev: 'conn.down', ok: false, why: 'refused' }); T.trPush(b, { bt: 3, ev: 'conn.down', ok: false, why: 'refused' });
+        check('14 같은 상태 반복은 n 으로 묶음', b.q.length === 1 && b.q[0].n === 3, b.q);
+        T.trPush(b, { bt: 4, ev: 'conn.down', ok: false, why: 'timeout' }); T.trPush(b, { bt: 5, ev: 'conn.up', ok: true }); T.trPush(b, { bt: 6, ev: 'conn.down', ok: false, why: 'timeout' });
+        check('14 이유가 다르거나 사이에 다른 사건이 끼면 따로', b.q.length === 4 && ! b.q[3].n, b.q);
+        T.trPush(b, { bt: 7, ev: 'send.ok', cid: 'c1', ok: true, st: 200 }); T.trPush(b, { bt: 8, ev: 'send.ok', cid: 'c2', ok: true, st: 200 });
+        check('14 send.ok 는 묶지 않는다(cid 마다)', b.q.filter((x) => x.ev === 'send.ok').length === 2);
+        const o = T.trBuf();
+        for ( let i = 0; i < 250; i++ ) T.trPush(o, { bt: i, ev: 'send.ok', cid: 'c' + i, ok: true });
+        check('14 링 버퍼 200 — 오래된 것부터 버리고 lost', o.q.length === 200 && o.lost === 50 && o.q[0].cid === 'c50' && o.q[199].cid === 'c249', [o.q.length, o.lost, o.q[0]?.cid]);
+        const t1 = T.trNext(o, () => 'bid1');
+        check('14 trNext — 200건 · lost 싣고 0 으로', t1 && t1.bid === 'bid1' && t1.events.length === 200 && t1.lost === 50 && o.lost === 0 && ! o.q.length, [t1?.events.length, t1?.lost]);
+        const t2 = T.trNext(o, () => 'bid2');
+        check('14 성공을 못 본 묶음은 같은 bid · 같은 사건으로 다시', t2 === t1 && t2.bid === 'bid1');
+        T.trPush(o, { bt: 999, ev: 'send.ok', cid: 'cX', ok: true });
+        check('14 남은 묶음까지 합쳐 200 한도 — 새 건은 버퍼에서 밀려나 lost 로 셈', o.q.length === 0 && o.lost === 1, [o.q.length, o.lost]);
+        T.trDone(o, t1);
+        check('14 빈 버퍼는 null', T.trNext(T.trBuf(), () => 'x') === null);
+        check('14 trDone 뒤에는 새 묶음(lost 1 실림)', (() => { const n = T.trNext(o, () => 'bid3'); return n && n.bid === 'bid3' && n.lost === 1; })());
+    }
+}
 console.log(bad ? `FAILED (${bad})` : 'OK');
 process.exit(bad ? 1 : 0);

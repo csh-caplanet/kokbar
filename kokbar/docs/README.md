@@ -53,4 +53,4 @@ $K version
 
 </details>
 
-더 읽을 것: [붙이는 법](attach.md) · [프로토콜 v1](protocol.md) · [사람 팀 운영](team.md) · [활동 기록](activity.md)
+더 읽을 것: [붙이는 법](attach.md) · [프로토콜 v1](protocol.md) · [사람 팀 운영](team.md) · [활동 기록](activity.md) · [진단 기록](trace.md)

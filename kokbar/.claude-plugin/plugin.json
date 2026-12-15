@@ -1,6 +1,6 @@
 {
   "name": "kokbar",
-  "version": "1.0.44",
+  "version": "1.0.46",
   "description": "On-screen ask bar for local dev apps: point, screenshot, type — the request lands in this Claude Code session and your replies show up in the bar.",
   "author": {
     "name": "kokbar contributors"

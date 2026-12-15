@@ -19,7 +19,7 @@ import unittest
 
 import support as S
 
-CAPS = ['ask', 'history', 'notes', 'events', 'activity', 'inbox', 'cards']
+CAPS = ['ask', 'history', 'notes', 'events', 'activity', 'inbox', 'cards', 'trace']
 CARD_LINKS = {
     'aaaaaaaaaaa1': {'card': 'kq-aaaaaaaaaaa1', 'state': '새로', 'title': '숫자 출처', 'at': '2026-12-04 10:00:00', 'extra': 'x'},
     'aaaaaaaaaaa3': {'card': 'D-12', 'state': '고침', 'title': '색', 'at': '2026-12-04 10:01:00'},

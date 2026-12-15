@@ -1,0 +1,119 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "forge.trace.1.schema.json",
+  "title": "forge.trace v1 — 진단 기록 한 줄",
+  "description": "<기록 폴더>/trace/YYYY-MM-DD.jsonl 의 한 줄. format 칸은 줄에 없다(줄마다 봉투를 붙이지 않는다) — 판은 FORMATS.md 표에 있다. 여기서 v 는 제품 판 번호다(봉투 판 format_v 가 아니다). 읽는 쪽은 모르는 칸 · 모르는 ev 를 무시한다(v1 안에서는 추가만 있다).",
+  "type": "object",
+  "required": [
+    "t",
+    "src",
+    "ev"
+  ],
+  "properties": {
+    "t": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "기록한 시각, 밀리초 (막대 사건은 수신기가 받은 시각)"
+    },
+    "src": {
+      "enum": [
+        "rx",
+        "bar",
+        "say",
+        "at",
+        "ui"
+      ],
+      "description": "rx 수신기 · bar 막대 · say say 명령 · at Atelier 서버 · ui Atelier 화면"
+    },
+    "ev": {
+      "enum": [
+        "serve.start",
+        "serve.stop",
+        "ask.recv",
+        "ask.reject",
+        "ask.dup",
+        "forge.recv",
+        "note.say",
+        "ask.done",
+        "ask.stuck",
+        "link.state",
+        "rx.error",
+        "bar.mount",
+        "conn.up",
+        "conn.down",
+        "send.ok",
+        "send.fail",
+        "chat.gap",
+        "bar.error",
+        "link.send",
+        "link.drop",
+        "link.inbox",
+        "card.source",
+        "proxy.fail",
+        "sync.retry",
+        "recovered",
+        "note.link",
+        "state.set",
+        "nogo.load",
+        "nogo.block",
+        "link.stuck",
+        "ui.error"
+      ],
+      "description": "사건 이름 (kokbar/docs/trace.md ev 표)"
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{1,64}$",
+      "description": "문의 id"
+    },
+    "cid": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{1,64}$",
+      "description": "막대가 붙인 문의 구분 값"
+    },
+    "ok": {
+      "type": "boolean",
+      "description": "성공 여부. 없으면 미정"
+    },
+    "st": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 999,
+      "description": "HTTP 상태"
+    },
+    "why": {
+      "type": "string",
+      "pattern": "^[a-z0-9.-]{1,40}$",
+      "description": "이유 코드"
+    },
+    "ms": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 86400000,
+      "description": "걸린 시간 밀리초"
+    },
+    "v": {
+      "type": "string",
+      "pattern": "^[0-9]{1,4}\\.[0-9]{1,4}\\.[0-9]{1,4}$",
+      "description": "제품 판 번호 N.N.N"
+    },
+    "o": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9.:\\[\\]-]{1,80}$",
+      "description": "보낸 화면 호스트:포트"
+    },
+    "n": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 100000,
+      "description": "개수"
+    },
+    "bt": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 10000000000000,
+      "description": "막대 쪽 시각(밀리초) — 막대 사건에서만"
+    }
+  },
+  "additionalProperties": true
+}

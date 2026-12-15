@@ -1,8 +1,8 @@
 # One tag per tool:
 #   kokbar-v1.2.3   → kokbar wheel + Chrome extension zip on the release, Docker image ghcr.io/<owner>/kokbar
-#   atelier-v0.1.0  → kokbar-atelier wheel + sdist on the release
+#   atelier-v1.0.2  → atelier-<v>.tar.gz + .zip of atelier/releases/<v> on the release (Atelier is not a pip package — it runs from the clone)
 #   kokjip-v0.1.0   → kokjip wheel + sdist on the release, Docker image ghcr.io/<owner>/kokjip
-# The tag version must equal the version in that tool's pyproject.toml, or the job stops.
+# The tag version must equal that tool's version (kokbar · kokjip: pyproject.toml, atelier: atelier/VERSION), or the job stops.
 name: release
 on:
   push:
@@ -36,6 +36,7 @@ jobs:
           context: kokbar
           push: true
           platforms: linux/amd64,linux/arm64
+          build-args: KOKBAR_VERSION=${{ steps.v.outputs.version }}
           tags: |
             ghcr.io/${{ github.repository_owner }}/kokbar:${{ steps.v.outputs.version }}
             ghcr.io/${{ github.repository_owner }}/kokbar:latest
@@ -50,7 +51,6 @@ jobs:
   atelier:
     if: startsWith(github.ref_name, 'atelier-v')
     runs-on: ubuntu-latest
-    defaults: { run: { working-directory: atelier } }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -58,18 +58,29 @@ jobs:
       - id: v
         run: |
           v="${GITHUB_REF_NAME#atelier-v}"
-          grep -q "^version = \"$v\"" pyproject.toml || { echo "tag $v does not match atelier/pyproject.toml"; exit 1; }
+          [ "$(tr -d ' \n\r' < atelier/VERSION)" = "$v" ] || { echo "tag $v does not match atelier/VERSION"; exit 1; }
+          [ -f "atelier/releases/$v/SHA256SUMS" ] || { echo "atelier/releases/$v not found"; exit 1; }
           echo "version=$v" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@v4
+        with: { node-version: "22" }
+      - run: python kokbar/hub/build.py && python kokbar/web/build.py
       - run: python -B -m unittest discover -s core/tests
-      - run: pip install build && python -m build --outdir dist
-      - run: pip install dist/*.whl && atelier --help >/dev/null
+      - name: check + pack atelier/releases/<v>
+        run: |
+          v="${{ steps.v.outputs.version }}"
+          (cd "atelier/releases/$v" && sha256sum -c --quiet SHA256SUMS)
+          mkdir -p dist
+          tar -C atelier/releases -czf "dist/atelier-$v.tar.gz" "$v"
+          (cd atelier/releases && zip -qr "../../dist/atelier-$v.zip" "$v")
+          (cd dist && sha256sum "atelier-$v.tar.gz" "atelier-$v.zip" > "atelier-$v.sha256")
       - uses: softprops/action-gh-release@v2
         with:
           name: Atelier ${{ steps.v.outputs.version }}
-          body: "See [atelier/CHANGELOG.md](https://github.com/${{ github.repository }}/blob/${{ github.ref_name }}/atelier/CHANGELOG.md)."
+          body: "See [atelier/CHANGELOG.md](https://github.com/${{ github.repository }}/blob/${{ github.ref_name }}/atelier/CHANGELOG.md). Run it from a clone of this repo (`bin/kb`), Python 3.11+."
           files: |
-            atelier/dist/*.whl
-            atelier/dist/*.tar.gz
+            dist/atelier-*.tar.gz
+            dist/atelier-*.zip
+            dist/atelier-*.sha256
 
   kokjip:
     if: startsWith(github.ref_name, 'kokjip-v')

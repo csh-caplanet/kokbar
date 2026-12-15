@@ -9,7 +9,7 @@ import sys
 import urllib.request
 from pathlib import Path
 
-from . import PROTOCOL, __version__, releases, serverlog
+from . import PROTOCOL, __version__, releases, serverlog, trace, usage
 from .config import Settings, default_forge_dir, default_releases
 
 
@@ -67,6 +67,14 @@ def cmd_serve(a, st):
         sources = [x.strip() for x in sources.split(',') if x.strip()]
     elif isinstance(sources, dict):   # toml 표 [serve.sources] 15127 = "이름"
         sources = [f'{k}={v}' for k, v in sources.items()]
+    keep_days = st.get('trace_keep', a.trace_keep, 'serve', default=trace.KEEP_DEFAULT)
+    try:
+        keep_days = int(keep_days)
+        if not 1 <= keep_days <= 365:
+            raise ValueError
+    except (TypeError, ValueError):
+        sys.stderr.write('--trace-keep 은 1~365 (일)\n')
+        return 1
     rx = receiver.Receiver(
         port=port, origins=origins, folder=os.path.expanduser(folder),
         project=st.get('project', a.project, 'serve', default=''),
@@ -80,6 +88,8 @@ def cmd_serve(a, st):
         sources=[receiver.source_spec(x) for x in sources],
         sources_file=st.get('sources_file', a.sources_file, 'serve', default=None),
         activity=_on(st.get('activity', a.activity, 'serve', default=True)),
+        trace=_on(st.get('trace', a.trace, 'serve', default=True)), trace_keep=keep_days,
+        usage=_on(st.get('usage', a.usage, 'serve', default=True)), usage_root=_usage_root_arg(a, st, folder),
         link=_on(st.get('link', None, 'serve', default='auto')),   # Atelier 연동 (link 1) — KOKBAR_LINK · [serve] link = auto|off
         **_server_logs(a, st, folder))
     for spec, path, why in serverlog.check(rx.server_logs, rx.log_root):
@@ -96,6 +106,46 @@ def cmd_serve(a, st):
 def records_kinds():
     from .records import SAY_KINDS
     return SAY_KINDS
+
+# ── usage ────────────────────────────────────────────
+def usage_root(asks_dir, st):
+    """토큰 기록을 모을 프로젝트 폴더 — KOKBAR_PROJECT_DIR · --project-dir 이 먼저, 아니면 문의 폴더에서 찾은 프로젝트 루트"""
+    p = os.environ.get('KOKBAR_PROJECT_DIR') or st.get('project_dir', None, 'serve', default='')
+    return os.path.realpath(os.path.expanduser(p)) if p else serverlog.project_root(asks_dir, st.path.parent if getattr(st, 'path', None) else None)
+
+
+def _usage_root_arg(a, st, folder):
+    p = a.project_dir or os.environ.get('KOKBAR_PROJECT_DIR')
+    return os.path.realpath(os.path.expanduser(p)) if p else None
+
+
+def _usage_on_say(a, asks_dir, st):
+    """say 가 끝난 뒤 — say 이력 한 줄만 남기고 수집은 하지 않는다(수신기 · 화면 · usage 명령이 한다). 실패해도 say 는 그대로 (조용히)"""
+    try:
+        if getattr(a, 'usage', None) in ('off', 'false', 'no', '0') or usage.off_env():
+            return
+        asks_dir = os.path.expanduser(asks_dir)
+        usage.on_say(asks_dir, None, a.ask or '')
+    except Exception:   # noqa: BLE001
+        pass
+
+
+def cmd_usage(a, st):
+    base = os.path.expanduser(st.get('dir', a.dir, 'serve', default=os.getcwd()))
+    if usage.off_env() or a.usage == 'off':
+        d = usage.data(base, '', False, day=a.day or '', days_n=a.days or 0, version=__version__)
+        sys.stdout.write(json.dumps(d, ensure_ascii=False) + '\n' if a.json else usage.render_text(d))
+        return 0
+    if a.project_dir:
+        os.environ['KOKBAR_PROJECT_DIR'] = a.project_dir
+    if not a.no_collect:
+        usage.collect(base, usage_root(base, st), budget=usage.CLI_BUDGET, wait=usage.LOCK_WAIT)
+    if a.collect_only:
+        return 0
+    d = usage.data(base, '', True, day=a.day or '', days_n=a.days or 0, version=__version__)
+    sys.stdout.write(json.dumps(d, ensure_ascii=False) + '\n' if a.json else usage.render_text(d))
+    return 0
+
 
 # ── say ──────────────────────────────────────────────
 def cmd_say(a, st):
@@ -120,6 +170,7 @@ def cmd_say(a, st):
             records.mark_read(os.path.expanduser(asks_dir), [a.ask])   # 답했으면 읽은 것 (1.0.25)
         except OSError:
             pass
+    _usage_on_say(a, asks_dir, st)
     ts = r['row']['ts'] if r['row'] else '-'
     print('남김', ts, a.kind, a.ask or '-', *([f'{a.card}→{a.state or "-"}'] if a.card else []))
     return 0
@@ -280,7 +331,18 @@ def cmd_doctor(a, st):
                 line(True, f'서버 로그 {spec} → {path}')
     else:
         print('  --  서버 로그 꼬리 설정 없음 ([serve] server_logs · --server-log)')
+    tb = os.path.expanduser(st.get('dir', None, 'serve', default=os.getcwd()))
+    td = trace.data(tb, '', True)
+    print(f'  --  진단 기록 {trace.folder(tb)} — {trace.folder_size(tb)} 바이트 · 오늘 판 어긋남 {td["summary"]["mismatch"]}건')
     return 1 if bad else 0
+
+
+# ── trace ────────────────────────────────────────────
+def cmd_trace(a, st):
+    base = os.path.expanduser(st.get('dir', a.dir, 'serve', default=os.getcwd()))
+    d = trace.data(base, '', True, day=a.day or '', id=a.id or '', errors=bool(a.errors))
+    sys.stdout.write(json.dumps(d, ensure_ascii=False) + '\n' if a.json else trace.render_text(d))
+    return 0
 
 
 # ── snippet ──────────────────────────────────────────
@@ -362,11 +424,17 @@ def build_parser():
                    help='서버 로그 꼬리 (1.0.41) — 문의마다 이 파일에서 실패 시각 근처 줄(못 읽으면 마지막 N줄)을 가려 붙인다. 프로젝트 폴더 기준 · 그 밖은 거절 · 이름 칸 * 는 회전 파일 (여러 번)')
     s.add_argument('--server-log-lines', dest='server_log_lines', default=None, metavar='N', help='서버 로그 꼬리 줄 수 (기본 80, 1~400)')
     s.add_argument('--activity', dest='activity', default=None, metavar='on|off', help='활동 기록 받기 (기본 on · KOKBAR_ACTIVITY · [serve] activity)')
+    s.add_argument('--trace', dest='trace', default=None, metavar='on|off', help='진단 기록 받기 (기본 on · KOKBAR_TRACE · [serve] trace)')
+    s.add_argument('--usage', dest='usage', default=None, metavar='on|off', help='토큰 · 계정 기록 모으기 (기본 on · KOKBAR_USAGE · [serve] usage)')
+    s.add_argument('--project-dir', dest='project_dir', default=None, help='대화 기록을 모을 프로젝트 폴더 (기본: 문의 폴더에서 찾은 프로젝트 루트 · KOKBAR_PROJECT_DIR)')
+    s.add_argument('--trace-keep', dest='trace_keep', default=None, metavar='N', help='진단 기록 보관 일수 (기본 14, 1~365)')
     s.set_defaults(fn=cmd_serve)
 
     s = sub.add_parser('say', help='채팅에 말 남기기 · 완료 처리')
     s.add_argument('text', nargs='*')
     s.add_argument('--ask', default='')
+    s.add_argument('--usage', default=None, metavar='on|off', help='off 면 이 say 에서 토큰 기록을 모으지 않는다 (KOKBAR_USAGE)')
+    s.add_argument('--project-dir', dest='project_dir', default=None, help='토큰 기록을 모을 프로젝트 폴더 (KOKBAR_PROJECT_DIR)')
     s.add_argument('--kind', default='진행', choices=records_kinds())
     s.add_argument('--dir', default=None, help='기록 폴더 — 문의(asks.md)와 답(notes.jsonl)이 같은 폴더일 때')
     s.add_argument('--asks-dir', dest='asks_dir', default=None, help='asks.md 가 있는 폴더')
@@ -420,6 +488,25 @@ def build_parser():
     s.add_argument('--vendor', action='append', default=None, help='vendor 로 푼 폴더 (여러 번)')
     s.add_argument('--releases', default=None)
     s.set_defaults(fn=cmd_doctor)
+
+    s = sub.add_parser('trace', help='진단 기록 요약 — 어긋난 문의 · 연결 · 판 (trace/ 폴더)')
+    s.add_argument('--dir', '--output-dir', dest='dir', default=None, help='기록 폴더 (KOKBAR_DIR · dir · 기본: 지금 폴더)')
+    s.add_argument('--day', default=None, help='날짜 YYYY-MM-DD (기본 오늘)')
+    s.add_argument('--id', default=None, help='문의 id 또는 cid 하나만')
+    s.add_argument('--errors', action='store_true', help='어긋난 것만')
+    s.add_argument('--json', action='store_true', help='/trace/data 와 같은 JSON')
+    s.set_defaults(fn=cmd_trace)
+
+    s = sub.add_parser('usage', help='토큰 · 계정 기록 요약 — 문의 읽기 · 답변 쓰기 · 다시 읽음 (usage/ 폴더)')
+    s.add_argument('--dir', '--output-dir', dest='dir', default=None, help='기록 폴더 (KOKBAR_DIR · dir · 기본: 지금 폴더)')
+    s.add_argument('--day', default=None, help='날짜 하나 YYYY-MM-DD')
+    s.add_argument('--days', type=int, default=0, help='오늘까지 N일 (기본 7, 1~120)')
+    s.add_argument('--json', action='store_true', help='/usage/data 와 같은 JSON')
+    s.add_argument('--project-dir', default=None, help='대화 기록을 모을 프로젝트 폴더 (기본: 문의 폴더에서 찾은 프로젝트 루트 · KOKBAR_PROJECT_DIR)')
+    s.add_argument('--usage', default=None, metavar='on|off', help='off 면 모으지 않고 읽기만')
+    s.add_argument('--no-collect', action='store_true', help='모으지 않고 지금 기록만 본다')
+    s.add_argument('--collect-only', action='store_true', help='모으기만 하고 끝 (뒤에서 도는 일꾼용)')
+    s.set_defaults(fn=cmd_usage)
 
     s = sub.add_parser('snippet', help='붙이는 코드 한 토막')
     s.add_argument('kind', nargs='?', default='html', choices=('html', 'react', 'next'))

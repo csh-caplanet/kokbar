@@ -66,7 +66,7 @@ source  = "../qa/data.json"
 states  = ["새로", "처리중", "확인대기", "피드백", "완료", "보류"]
 proxy   = "http://localhost:3000"
 nogo    = ["^/logout", "^/admin/.*/delete"]
-adapter = "adapters.py"
+# adapter = "adapters.py"   # 프로젝트 전용 라우트 파일이 있을 때만 — 없는 파일을 적으면 허브가 안 켜진다
 who     = "me"              # 화면 · 장부에 보일 사람 이름
 codex_profile = ""          # kb vote --codex 의 -p 값 (비우면 없이)
 scopes  = [
@@ -93,7 +93,8 @@ auto_cards = "inbox"        # inbox · request · all · off
 | `source` | 사실상 예 | 없음 | 카드 원천 json (2절). 1초마다 mtime · 크기를 보고 바뀌면 다시 읽어 **해시가 바뀐 카드만** 올린다 |
 | `states` | 아니오 | `새로 · 처리중 · 확인대기 · 피드백 · 완료 · 보류` | 카드 상태 목록. 이 밖의 값은 400. 화면의 단계 판정(4절)은 이 여섯 이름을 글자 그대로 본다 — 이름을 바꾸면 단계 칸에 안 잡힌다 |
 | `proxy` | 미리보기에 필요 | 없음 | 미리보기로 열 앱 주소. **localhost · 127.0.0.1 · ::1 만** 받는다 — 다른 호스트면 허브가 켜지지 않는다 |
-| `nogo` | 아니오 | 없음 | 미리보기가 열면 안 되는 GET(열기만 해도 DB 를 쓰는 주소). 정규식 목록, 또는 json 파일 경로(목록 또는 `{"nogo":[…]}`). 경로(path)에 `re.search` 로 맞추고, 맞으면 403 |
+| `nogo` | 아니오 | 없음 | 미리보기가 열면 안 되는 GET(열기만 해도 DB 를 쓰는 주소). 정규식 목록, 또는 json 파일 경로(목록 또는 `{"nogo":[…]}`). 경로(path)에 `re.search` 로 맞추고, 맞으면 403. **규칙을 믿을 수 없으면 프록시 전체를 닫는다**(모든 요청 403 `nogo-<이유>`): 파일을 한 번도 못 읽음(없음 · JSON 깨짐) · 맞출 수 없는 정규식. 시작할 때 경고 한 줄, `kb doctor` 에 한 줄 |
+| `trace` · `trace_keep` | 아니오 | `true` · `14` | 진단 기록(12절) 끄기 · 보관 일수(1~365). 막대 · 화면 줄은 하루 한도의 절반까지만 쓰고, 오래된 파일은 사건이 없어도 하루에 한 번 지운다 |
 | `adapter` | 아니오 | 없음 | 프로젝트 전용 라우트 파일 (3절). `[hub] adapter` 에 적어도 된다 |
 | `scopes` | 아니오 | 없음(나누지 않음) | 작업대 나누기 `[{k, t, cats}]`. 첫 것이 기본. 화면 머리에 단추로 뜨고 `#scope=<k>` 로 연다 |
 | `[atelier.labels]` | 아니오 | 없음 | 카드 `cat` → 화면 이름. 적은 순서가 왼쪽 메뉴 순서다 |
@@ -118,6 +119,7 @@ auto_cards = "inbox"        # inbox · request · all · off
 | `[store] md_export` | `data/asks.md` | DB 에서 만들어지는 문의 요약. 손으로 고치지 않는다 |
 | `[push] transport` | `auto` | `auto` · `sse` · `longpoll` · `poll` |
 | `[push] poll_ms` · `ping_s` | `3000` · `15` | 폴링 간격 · SSE ping 간격 |
+| `[push] max_streams` | `64` | 동시에 열 수 있는 SSE 연결 수 — 넘으면 503 `sse-cap` |
 | `[session] consumers` | `["claude","codex"]` | 세션 이름 |
 | `[session] watch_max_minutes` | `28` | `kb watch` 가 스스로 끝나는 시간(분) |
 
@@ -361,6 +363,10 @@ kb migrate --from <옛 workbench 폴더>                # 먼저 data/import/<�
 | `kb` 가 「Python 3.11 이상 필요」 로 끝난다 | `python3 --version` 이 3.10 이하 — 3.11 이상을 PATH 앞에 둔다 |
 | 머리에 「콕바 끊김 · 대기 n」 | 짝 콕바 수신기가 꺼졌다. 채팅은 대기열에 있다가 켜지면 넘어간다 — `kb up` |
 | 머리에 「다른 프로젝트」 | 찾은 콕바의 `project` 가 설정 `project` 와 다르다. 넘기기를 멈췄다 — `[atelier.link] kokbar` 로 맞는 `kokbar.toml` 을 가리킨다 |
+| 프록시가 모든 요청에 403 `nogo-…` | nogo 규칙을 믿을 수 없어 닫았다 — 파일이 없다 · JSON 이 깨졌다 · 맞출 수 없는 정규식. `kb doctor` 의 「nogo 규칙」 줄을 보고 고친다 |
+| `kb serve` · `kb up` 이 「설정 파일을 못 찾았다」 | 위로만 찾는다 — 먼저 `kb init`, 또는 `--config` |
+| 실시간 연결이 503 `sse-cap` | 열린 SSE 가 한도(`[push] max_streams`, 기본 64)에 찼다 — 안 쓰는 탭을 닫는다 |
+| `releases/1.0.2/server/` 사본이 혼자 안 켜진다 | 1.0.2 사본에는 `kokbar/hub/routes.py` 와 `atelier/VERSION` 이 빠져 있다(그래서 `라우트 모듈이 없다` · 판 0.1.0). 고정판이라 고치지 않는다 — 다음 판 `release.sh` 가 서버 사본에 이 두 가지를 넣고, 「사본 혼자 켜지는지」 시험을 발행 점검에 넣는다. 지금은 forge 폴더에서 실행한다 |
 
 ## 11. 검증 장부 — 브랜치마다 작업 · 테스트 · 푸시를 한눈에 (2026-11-04)
 
@@ -399,3 +405,11 @@ kb ledger --branch feat/login                                    # 글로 보기
 
 **시뮬레이션** — `python3 atelier/sim/ledger_sim.py` (50회, 빈 장부 ~ 브랜치 15 × 작업 40). 씨앗마다 임시 git 저장소 · 허브를 새로 만들어 요약 JSON · 다시 켠 뒤 · 붙여넣기 해석 · 브라우저(1440 · 375) DOM 수치를 따로 계산한 기대값과 대조한다. 보고 `atelier/sim/out/<날짜>/report.txt`.
 
+
+## 12. 진단 기록 (trace) — 일이 어디서 어긋났나 (2026-12-11)
+
+- 파일 `.devtools/data/trace/YYYY-MM-DD.jsonl` (한 줄에 사건 하나, `src:"at"`, 하루 5MB, 기본 `trace_keep = 14` — 오늘 + 14일 전 날짜까지 15개 파일이 남는다). 끄기 `[atelier] trace = false` — 쓰지도 받지도 않고 `/__at/v1/ping` caps 에서 `trace` 가 빠진다.
+- 글 · 예외 메시지 · 쿼리 값은 남기지 않는다. 이유는 `[a-z0-9.-]` 낱말(예외는 클래스 이름 소문자)만.
+- 사건: `serve.start/stop` · `ask.recv/reject/dup` · `link.state/send/drop/inbox` · `card.source` · `proxy.fail` · `rx.error` · `note.say`/`ask.done`(kb say · done) · 막대가 보낸 `bar.*` `conn.*` `send.*` · 화면이 보낸 `ui.error`(src `ui`). 고침 5단계(2026-12-11)부터 실제로 남는다: `sync.retry`(처리 표시를 성공 뒤에 찍어 실패는 다음 틱에 다시 — 2의 거듭제곱 번째 실패와 회복 `recovered`) · `note.link` · `state.set` · `nogo.load`(ok · missing · kept-last · bad-json) · `nogo.block`(300초마다 건수) · `link.stuck`(600초 넘게 못 보낸 문의). `link.send` why 에 `image-skip` · `compat-old` · `no-id`. 화면 `ui.error` why: `choose-fail` · `chat-send-fail` · `data-load-fail` · `retry`(글 · 값 없음). `/__at/link` 에 `outbox:[{ask,tries,next_at,last_error,created_at}]`, 문의 접수 응답에 `link`(`off`|`queued`)·`link_why`, `/data` 의 `ui.source.warn`(겹친 id · 빈 목록).
+- 주소: `POST /__at/v1/trace`(origin, 막대 · 화면이 보냄) · `GET /__at/trace`(화면 — 콕바 `trace.html` 이 있으면 그것, 없으면 `web/trace.html`) · `GET /__at/trace/data?day&id&errors=1&at&page&n[&with=kokbar]`. `with=kokbar` 는 연동된 콕바 문의 폴더의 같은 날 기록을 합친다. `/__at/link` 에 `trace_url`.
+- 명령 `kb trace [--day D] [--id ID] [--errors] [--with] [--json]` — 허브가 꺼져 있어도 파일을 바로 읽는다.

@@ -402,4 +402,85 @@ async function more() {
         check('13 보통 묶음 날아가는 중 떠남 — 같은 본문 다시 + 새 bid', sent.length === 3 && ! sent[0].keep && sent[1].raw === sent[0].raw && sent[1].keep && sent[2].body.bid !== sent[0].body.bid && sent[2].body.events.length === 1, sent.map((x) => [x.keep, x.body.bid, x.body.events.length]));
         hold.forEach((r) => r({ ok: true, status: 200, json: async () => ({}) }));
     }
+    // ── 14 진단 기록(trace, 1.0.46 명세 4절) — core.js 진단 절을 그대로 올리고 fetch 를 가짜로
+    {
+        const chunk = cut('    // 진단 기록 (', '    // 활동 기록 (1.0.43');
+        const mk = (o, P) => {
+            const b = board('/admin');
+            const sent = [], rec = { mode: 'ok', status: 200, reason: '' };
+            b.ctx.fetch = (u, x) => { sent.push({ u, keep: !! x.keepalive, ct: x.headers?.['Content-Type'], raw: x.body, body: JSON.parse(x.body) }); return rec.mode === 'net' ? Promise.reject(new TypeError('Failed to fetch')) : Promise.resolve({ ok: rec.status < 400, status: rec.status, json: async () => (rec.status < 400 ? { ok: true, saved: 1, bad: 0 } : { ok: false, reason: rec.reason }) }); };
+            b.ctx.AbortSignal = { timeout: () => undefined };
+            Object.assign(b.ctx, { cfg: { project: 'p' }, setInterval: () => 0, clearInterval, ours: () => false, VERSION: '1.0.45', opts: o || {}, P: P || {} });
+            vm.runInContext(chunk, b.ctx);
+            b.k.ask = 'http://127.0.0.1:8793'; b.k.linked = true;
+            return Object.assign(b, { sent, rec });
+        };
+        const caps = (c, server) => ({ ok: true, tool: 'kokbar', caps: c, server: server || '1.0.45' });
+        // 1 caps 에 trace 가 없으면 안 보낸다 · 쌓지도 않는다
+        let a = mk(); a.k.trPing(caps(['ask', 'history']));
+        a.k.trace('send.ok', { cid: 'c1', st: 200, ms: 5 }); await a.k.trFlush(false);
+        check('14 caps 에 trace 없음 — 안 보냄 · 안 쌓음', a.sent.length === 0 && a.k.trBuf.q.length === 0 && a.k.traceServer === false, [a.sent.length, a.k.trBuf.q.length]);
+        // 2 있으면 보낸다 — 꼴 · 허용 칸 · 글 안 실음
+        a = mk(); a.k.trPing(caps(['ask', 'trace']));
+        a.k.trace('send.fail', { cid: 'c2', ok: false, st: 503, why: 'busy', ms: 9, text: '비밀 문의 글', url: 'http://x/?token=abc' });
+        await a.k.trFlush(false);
+        const s0 = a.sent[0], e0 = s0?.body.events.find((x) => x.ev === 'send.fail');
+        check('14 POST <ask>/trace text/plain · {project,bid,events}', s0 && s0.u === 'http://127.0.0.1:8793/trace' && s0.ct === 'text/plain' && s0.body.project === 'p' && /^[A-Za-z0-9_-]{8,64}$/.test(s0.body.bid) && Array.isArray(s0.body.events), s0);
+        check('14 사건 칸 — 허용 목록만(글 · 주소 없음)', e0 && e0.cid === 'c2' && e0.st === 503 && e0.why === 'busy' && e0.ok === false && ! /비밀|token|text|url/.test(JSON.stringify(s0.body)), e0);
+        check('14 caps 가 글(쉼표)이어도 trace 를 찾는다', (() => { const x = mk(); x.k.trPing(caps('ask,trace')); return x.k.traceServer === true; })());
+        // 3 mount — 수신기 판이 다르면 why=server-<판>
+        a = mk(); a.k.trPing(caps(['trace'], '1.0.43')); await a.k.trFlush(false);
+        const m = a.sent[0]?.body.events.find((x) => x.ev === 'bar.mount');
+        check('14 bar.mount — v=막대판 · 수신기판이 다르면 why=server-<판>', m && m.v === '1.0.45' && m.why === 'server-1.0.43', m);
+        a = mk(); a.k.trPing(caps(['trace'], '1.0.45')); await a.k.trFlush(false);
+        check('14 bar.mount — 같은 판이면 why 없음', ! ('why' in (a.sent[0]?.body.events.find((x) => x.ev === 'bar.mount') || { why: 1 })));
+        // 4 끊겨 있는 동안 들고 있다가 conn.up 뒤 보냄
+        a = mk(); a.k.trPing(caps(['trace'])); await a.k.trFlush(false); a.sent.length = 0;
+        a.k.linked = false; a.k.trConn('down', '응답 없음'); a.k.trace('chat.gap', { ok: false, why: 'notes' });
+        await a.k.trFlush(false); await a.k.trFlush('hide');
+        check('14 끊긴 동안은 안 보낸다(들고 있음)', a.sent.length === 0 && a.k.trBuf.q.length === 2, [a.sent.length, a.k.trBuf.q.length]);
+        a.k.linked = true; a.k.trConn('up', ''); await a.k.trFlush(false);
+        const evs = (a.sent[0]?.body.events || []).map((x) => x.ev);
+        check('14 conn.up 뒤 한꺼번에 — conn.down · chat.gap · conn.up', evs.join() === 'conn.down,chat.gap,conn.up', evs);
+        // 5 conn.down 연속은 n · 이유 낱말
+        a = mk(); a.k.trPing(caps(['trace'])); a.k.trBuf.q.length = 0;
+        a.k.trConn('down', '응답 없음', 'timeout'); a.k.trConn('down', '응답 없음', 'timeout'); a.k.trConn('down', '응답 없음', 'timeout'); a.k.trConn('wrong', '다른 프로젝트'); a.k.trConn('down', '옛 응답(서비스 워커 캐시 등)'); a.k.trConn('wait', '');
+        const cd = a.k.trBuf.q.filter((x) => x.ev === 'conn.down');
+        check('14 conn.down — 같은 이유 연속은 n=3 · 이유 낱말(timeout · project · nonce)', cd.length === 3 && cd[0].n === 3 && cd[0].why === 'timeout' && cd[1].why === 'project' && cd[2].why === 'nonce', cd);
+        // 6 링 버퍼 200 · lost · 64KB 안
+        a = mk(); a.k.trPing(caps(['trace'])); a.k.trBuf.q.length = 0;
+        for ( let i = 0; i < 260; i++ ) a.k.trace('send.ok', { cid: 'c' + i, ok: true, st: 200, ms: i });
+        await a.k.trFlush(false);
+        const s6 = a.sent[0];
+        check('14 200건 넘치면 오래된 것부터 버리고 lost', s6 && s6.body.events.length === 200 && s6.body.lost === 60 && s6.body.events[0].cid === 'c60' && s6.raw.length < 65536, [s6?.body.events.length, s6?.body.lost, s6?.raw.length]);
+        // 7 끊긴 뒤 다시 — 같은 bid · 같은 사건, 받은 뒤엔 새 bid
+        a = mk(); a.k.trPing(caps(['trace'])); await a.k.trFlush(false); a.sent.length = 0;
+        a.k.trace('send.ok', { cid: 'c1', ok: true, st: 200 });
+        a.rec.mode = 'net'; await a.k.trFlush(false); a.k.trace('send.ok', { cid: 'c2', ok: true, st: 200 });
+        a.rec.mode = 'ok'; await a.k.trFlush(false); await a.k.trFlush(false);
+        const [r1, r2, r3] = a.sent;
+        check('14 응답 끊김 — 같은 bid · 같은 사건으로 다시, 받은 뒤 새 bid 로 나머지', r1 && r2 && r3 && r1.body.bid === r2.body.bid && JSON.stringify(r1.body.events) === JSON.stringify(r2.body.events) && r3.body.bid !== r1.body.bid && r3.body.events.length === 1, a.sent.map((x) => [x.body.bid, x.body.events.length]));
+        // 8 404 off → 그만 보냄 · 409 → 이 묶음 버리고 그만
+        a = mk(); a.k.trPing(caps(['trace'])); a.rec.status = 404; a.rec.reason = 'off'; await a.k.trFlush(false);
+        a.k.trace('send.ok', { cid: 'c1', ok: true });
+        check('14 404 off — 그만 보냄 · 버퍼 비움 · 더 안 쌓음', a.k.traceServer === false && a.k.trBuf.q.length === 0 && ! a.k.trBuf.pend, [a.k.traceServer, a.k.trBuf.q.length]);
+        a = mk(); a.k.trPing(caps(['trace'])); a.rec.status = 409; a.rec.reason = 'project'; await a.k.trFlush(false);
+        check('14 409 project — 묶음 버리고 그만 보냄', a.k.traceServer === false && ! a.k.trBuf.pend, [a.k.traceServer]);
+        // 9 끄기 — opts.trace=false · 'off' · preset trace:false
+        for ( const [o, p, nm] of [[{ trace: false }, {}, 'mount({trace:false})'], [{ trace: 'off' }, {}, 'data-trace=off'], [{}, { trace: false }, 'preset trace:false']] ) { const x = mk(o, p); x.k.trPing(caps(['trace'])); x.k.trace('send.ok', { cid: 'c1', ok: true }); await x.k.trFlush(false); check('14 끄기 ' + nm, x.sent.length === 0 && x.k.traceServer === false && x.k.trBuf.q.length === 0, [x.sent.length]); }
+        // 10 lite(Atelier preset) — 같은 출처 v1 이 caps 에 trace 를 실으면 <askUrl>/trace (활동 기록과 달리)
+        a = mk(); a.k.lite = () => true; a.k.ask = 'http://127.0.0.1:8888/__at/v1'; a.k.trPing({ ok: true, tool: 'atelier', kokbar_compat: 1, caps: ['ask', 'trace'] }); await a.k.trFlush(false);
+        check('14 lite — caps 에 trace 가 있으면 <askUrl>/trace 로', a.sent[0]?.u === 'http://127.0.0.1:8888/__at/v1/trace', a.sent.map((x) => x.u));
+        a = mk(); a.k.lite = () => true; a.k.trPing({ ok: true, tool: 'atelier', kokbar_compat: 1, caps: ['ask'] }); await a.k.trFlush(false);
+        check('14 lite — caps 에 trace 없으면 안 보냄', a.sent.length === 0);
+        // 11 떠날 때 keepalive · 예외는 이름만
+        a = mk(); a.k.trPing(caps(['trace'])); a.k.trErr(new TypeError('비밀 메시지 user@example.com')); await a.k.trFlush('leave');
+        const s11 = a.sent[0], be = s11?.body.events.find((x) => x.ev === 'bar.error');
+        check('14 떠날 때 keepalive · bar.error 는 이름만(메시지 없음)', s11 && s11.keep && be && be.why === 'typeerror' && ! /비밀|example/.test(s11.raw), [s11?.keep, be]);
+        // 12 send 결과 — 성공 · 실패(HTTP · unknown) · 글 안 실음
+        a = mk(); a.k.trPing(caps(['trace'])); a.k.trBuf.q.length = 0;
+        a.k.trSend('c1', 12, null); a.k.trSend('c2', 30, Object.assign(new Error('HTTP 503'), { kind: 'http', status: 503, reason: 'busy' })); a.k.trSend('c3', 15000, Object.assign(new Error('x@y.zz'), { kind: 'unknown' }));
+        const q12 = a.k.trBuf.q;
+        check('14 send.ok · send.fail(st · why) · unknown', q12.length === 3 && q12[0].ev === 'send.ok' && q12[0].ok === true && q12[0].ms === 12 && q12[1].ev === 'send.fail' && q12[1].st === 503 && q12[1].why === 'busy' && q12[2].why === 'unknown' && ! JSON.stringify(q12).includes('@'), q12);
+    }
 }

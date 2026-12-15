@@ -48,7 +48,7 @@ class ReceiverExtras(unittest.TestCase):
         j = json.loads(raw)
         self.assertRegex(j.pop('nonce'), r'^[0-9a-f]{16}$')   # 실행 파일과 같은 nonce (link 1)
         self.assertEqual(j, {'ok': True, 'tool': 'kokbar', 'v': 1, 'project': 'extras', 'server': __version__, 'activity': True,
-                                           'caps': ['ask', 'history', 'notes', 'events', 'activity', 'inbox', 'cards'], 'atelier': False})
+                                           'caps': ['ask', 'history', 'notes', 'events', 'activity', 'inbox', 'cards', 'trace'], 'atelier': False})
 
     def test_history_own_skips_also_before_limit(self):
         # 화면 표시(1.0.34) — own=1 이면 --also 문의를 자르기 전에 뺀다. 섞인 남의 문의가 한도를 먹어 이 수신기 문의가 0건이 되지 않게 (codex 1.0.34)

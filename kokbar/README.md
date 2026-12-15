@@ -13,17 +13,17 @@ flowchart LR
 ## 3 steps
 
 ```sh
-# 1. attach — detects your stack, adds a dev-only snippet between kokbar:start / kokbar:end
-kokbar init
+# 1. attach — print the snippet for your stack (html · react · next) and paste it into your dev-only layout
+kokbar snippet html
 
-# 2. run the receiver (reads the kokbar.toml that init wrote)
+# 2. run the receiver (reads kokbar.toml in the current folder if there is one)
 kokbar serve
 
 # 3. check
-kokbar doctor --app .
+kokbar doctor
 ```
 
-Open your dev server: a small bar sits at the top of the page. Undo everything with `kokbar init --undo`.
+Open your dev server: a small bar sits at the top of the page. To undo, delete the pasted snippet.
 
 Using an AI agent? Tell it **"add kokbar to this project"** — the procedure it follows is [AGENTS.md](AGENTS.md).
 
@@ -38,7 +38,7 @@ Using an AI agent? Tell it **"add kokbar to this project"** — the procedure it
 | Docker (receiver only) | `docker compose up -d` |
 | Claude Code plugin | `/plugin marketplace add csh-caplanet/kokbar` then `/plugin install kokbar` |
 
-Needs only `python3` ≥ 3.8. No packages, no build step, no CDN.
+Needs only `python3` ≥ 3.11 (or `node` ≥ 16). No packages, no build step, no CDN.
 
 ## Security defaults
 
@@ -56,7 +56,7 @@ Needs only `python3` ≥ 3.8. No packages, no build step, no CDN.
 
 ## Stacks
 
-`kokbar init` / `kokbar snippet <stack>` / [docs/recipes](docs/recipes/README.md):
+`kokbar snippet <html|react|next>` prints the block; other stacks paste the same `<script>` line by hand:
 plain HTML · React (Vite) · Next.js (app · pages) · Vue (Vite) · Nuxt · SvelteKit · Astro · Angular · Remix / React Router 7 ·
 Laravel Blade · Django · Rails · Express (EJS) · Flask / Jinja · WordPress · Spring Thymeleaf · ASP.NET Razor · Go `html/template` · plain PHP.
 
@@ -95,9 +95,7 @@ All asks at a glance: `http://127.0.0.1:8790/inbox`.
 ```sh
 python3 web/build.py                                   # web/*.js → build/kokbar.js (node --check)
 python3 -B -m unittest discover -s tests/server        # receiver (ports 8792 · 8793)
-python3 -B -m unittest discover -s tests/recipes       # every recipe: init · place · condition · undo
 NODE_PATH=<node_modules with playwright> node tests/web/v1.test.cjs     # the bar in Chromium
-NODE_PATH=<…> node tests/web/i18n.test.cjs ; node tests/web/live.test.cjs ; node tests/recipes/live.test.cjs
-python3 scripts/gen_recipes.py                         # docs/recipes from server/kokbar_server/stacks.py
+NODE_PATH=<…> node tests/web/i18n.test.cjs ; node tests/web/live.test.cjs
 bin/kokbar release <version>                           # build/kokbar.js → server/kokbar_server/releases/<version>/ (immutable)
 ```

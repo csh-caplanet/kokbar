@@ -425,6 +425,41 @@ const cardChip = (card, atl) => {
     const at = ` class="h-card${off ? ' is-off' : ''}" data-card-chip="${esc(card.card)}" title="${esc(tip)}"`;
     return href ? `<a${at} href="${esc(href)}" target="_blank" rel="noopener">${inner}</a>` : `<span${at}>${inner}</span>`;
 };
+// ── 진단 기록 (trace, 1.0.46) — 「일이 제대로 흘렀나 · 어디서 어긋났나」. 막대 사건(bar.mount · conn.up/down · send.ok/fail · chat.gap · bar.error)을 링 버퍼에 쌓아 core.js 가
+//   수신기 POST /trace 로 보낸다. 칸 허용 목록뿐 — 글 · 입력 값 · 주소 · 예외 메시지는 싣지 않는다(예외는 이름만). 활동 기록(위)과 따로 · 같은 박자.
+const TR_MAX = 200;   // 링 버퍼 — 보낼 묶음(pend)까지 합쳐 센다. 넘치면 오래된 것부터 버리고 lost 로 셈
+const TR_EV = /^(?:bar\.mount|conn\.up|conn\.down|send\.ok|send\.fail|chat\.gap|bar\.error)$/;
+const trInt = (v) => typeof v === 'number' && Number.isInteger(v) && v >= 0 && v < 1e15;
+// 허용 칸만 · 모양이 틀린 칸은 뺀다(why 는 [a-z0-9.-]{1,40}, cid 는 영숫자 _- 1~64, v 는 [0-9a-z.-]{1,20}). 모르는 ev · 시각 없음은 null
+const trClean = (e) => {
+    if ( ! e || typeof e !== 'object' || ! TR_EV.test(String(e.ev)) || ! trInt(e.bt) ) return null;
+    const o = { bt: e.bt, ev: e.ev };
+    if ( typeof e.cid === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(e.cid) ) o.cid = e.cid;
+    if ( typeof e.ok === 'boolean' ) o.ok = e.ok;
+    if ( trInt(e.st) ) o.st = e.st;
+    if ( typeof e.why === 'string' && /^[a-z0-9.-]{1,40}$/.test(e.why) ) o.why = e.why;
+    if ( trInt(e.ms) ) o.ms = e.ms;
+    if ( typeof e.v === 'string' && /^[0-9a-z.-]{1,20}$/.test(e.v) ) o.v = e.v;
+    if ( trInt(e.n) && e.n > 1 ) o.n = e.n;
+    return o;
+};
+const trBuf = () => ({ q: [], lost: 0, pend: null });
+// 쌓기 — 연결 사건·채팅 끊김은 바로 앞 건과 같은 ev · why · ok 이면 앞 건의 n 에 더한다(같은 상태 반복). 보내기 결과는 cid 마다 따로
+const trPush = (b, ev, max = TR_MAX) => {
+    const e = trClean(ev);
+    if ( ! e ) return;
+    const last = b.q[b.q.length - 1];
+    if ( last && /^(?:conn\.up|conn\.down|chat\.gap)$/.test(e.ev) && last.ev === e.ev && last.why === e.why && last.ok === e.ok ) { last.n = (last.n || 1) + (e.n || 1); return; }
+    b.q.push(e);
+    const over = Math.min(b.q.length, b.q.length + (b.pend?.events.length || 0) - max);
+    if ( over > 0 ) { b.q.splice(0, over); b.lost += over; }
+};
+// 다음 묶음 — 성공을 못 본 묶음(pend)이 있으면 같은 bid · 같은 사건 그대로, 없으면 새로(최대 200건 · lost 싣고 0 으로). 보낼 것 없으면 null
+const trNext = (b, bid = actBid) => {
+    if ( ! b.pend ) { if ( ! b.q.length && ! b.lost ) return null; b.pend = { bid: bid(), events: b.q.splice(0, TR_MAX), lost: b.lost }; b.lost = 0; }
+    return b.pend;
+};
+const trDone = (b, batch) => { if ( b.pend === batch ) b.pend = null; };
 // preset atelier 의 세션 말 주소 — 페이지와 같은 출처의 수신기(forge Atelier v1 이 /notes 를 말한다)면 askUrl + /notes,
 //   다른 출처(관리자 앱 작업대 8888 → 수신기 8889 — 답 폴더가 따로라 페이지 서버가 /__notes 로 내준다)면 옛 계약 그대로 /__notes
 const atlNotes = (askUrl, origin) => { const a = String(askUrl || '').replace(/\/+$/, ''); let o = ''; try { o = a ? new URL(a).origin : ''; } catch (e) {} return o && o === origin ? a + '/notes' : '/__notes'; };

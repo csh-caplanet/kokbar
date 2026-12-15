@@ -30,6 +30,7 @@ OLD_SAY_ATELIER = _old('note/test/release-2026-09-29/workbench/say.py')
 if str(SERVER) not in sys.path:
     sys.path.insert(0, str(SERVER))
 sys.dont_write_bytecode = True
+os.environ.setdefault('KOKBAR_USAGE', 'off')   # 토큰 기록(usage)은 이 컴퓨터의 실제 대화 기록을 읽는다 — 다른 시험이 say · 수신기를 띄워도 쓸어 담지 않게 끈다 (test_usage 는 HOME 을 임시로 돌려 켠다)
 
 ORIGIN = 'http://localhost:15123'
 OTHER = 'http://evil.example:80'

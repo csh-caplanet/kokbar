@@ -682,6 +682,19 @@ def _mode_c(rt, store, P, widths, use_browser, other_rt):
     time.sleep(3.5)
     n2 = [P.asks_md().count(t) for t in texts]
     C('c-4', None, 'http', bool(drained) and n1 == [1, 1, 1] and n2 == [1, 1, 1], {'kb up': r.stdout.strip().splitlines(), 'queue': (P.link() or {}).get('queue'), '건수': n1, '3.5초 뒤': n2})
+    # 진단 기록 (2026-12-11): 끊김 → 다시 붙음이 link.state down → up 으로 남는다 (글 · 이름 없이)
+    tr_rows = []
+    for tf in sorted((P.dv / 'data' / 'trace').glob('*.jsonl')):
+        for ln in tf.read_text(encoding='utf-8').splitlines():
+            try:
+                tr_rows.append(json.loads(ln))
+            except ValueError:
+                pass
+    ls = [r.get('why', '') for r in tr_rows if r.get('ev') == 'link.state']
+    di = next((i for i, w in enumerate(ls) if w.startswith('down')), -1)
+    raw_tr = ''.join(tf.read_text(encoding='utf-8') for tf in (P.dv / 'data' / 'trace').glob('*.jsonl'))
+    C('c-4t', None, 'http', bool(di >= 0 and 'up' in ls[di + 1:] and not any(t in raw_tr for t in texts)),
+      {'link.state': ls[:8], 'link.send': sum(1 for r in tr_rows if r.get('ev') == 'link.send' and r.get('ok'))})
     # ── c-5 Atelier 꺼진 동안 say --card → link-inbox → 한 번만 ──
     linked_both(P)
     P.stop_at()
