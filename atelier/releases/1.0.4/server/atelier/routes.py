@@ -112,6 +112,7 @@ def register(app, cfg):
         app.route('GET', p, at.favicon, auth='public')
     app.route('GET', '/__at/boards/{b}/data', at.data, auth='origin_or_token')
     app.route('POST', '/__at/boards/{b}/cards/{id}/state', at.post_state, auth='origin_or_token')
+    app.route('POST', '/__at/boards/{b}/cards/{id}/triage', at.post_triage, auth='origin')
     app.route('POST', '/__at/boards/{b}/cards/{id}/promote', at.post_promote, auth='origin_or_token')
     app.route('POST', '/__at/boards/{b}/cards/{id}/choose', at.post_choose, auth='origin')
     app.route('POST', '/__at/boards/{b}/cards/{id}/cancel', at.post_cancel, auth='origin')
@@ -705,6 +706,10 @@ class Atelier:
             seq = self.app.bus.seq
             states = {cid: {'state': st['state'], 'by': st.get('by') or '', 'at': _local(st.get('at')), 'note': st.get('note') or ''}
                       for cid, st in self.store.card_states(b).items()}
+            for cid, st in states.items():
+                sn = self.snooze_of(b, cid, st)
+                if sn:
+                    st['snooze'] = sn
             props = {}
             for cid, p in self.store.proposals(b).items():
                 p['votes'] = [dict(v, at=_local(v.get('at'))[5:16]) for v in latest_votes(p.get('votes'))]
@@ -840,6 +845,75 @@ class Atelier:
         return json_response({'ok': True, 'seq': seq, 'dup': dup,
                               'state': {'state': st.get('state') or state, 'by': st.get('by') or by, 'at': _local(st.get('at')),
                                         'note': st.get('note') if dup else note}})
+
+    # ── 받은 칸 한 키 처리 (1.0.4) — 저장은 card_state 의 state · note 그대로 ──
+    SNOOZE_RE = re.compile(r'^미룸 @(\d+)$')
+
+    def snooze_of(self, b, cid, st):
+        """미룬 카드면 'on'(조용함) · 'woke'(미룬 뒤 카드 · 짝 문의에 새 활동 — card.state 는 활동이 아니다) · 아니면 ''."""
+        m = st['state'] == '보류' and self.SNOOZE_RE.match(st.get('note') or '')
+        if not m:
+            return ''
+        ids = {cid}
+        for ln in self.store.ask_links(b):
+            if ln.get('card_id') == cid:
+                ids.update(x for x in (ln.get('kokbar_ask'), ln.get('atelier_ask')) if x)
+        ids.update(a['id'] for a in self.store.list_asks(card=cid) if a.get('board') in (None, '', b))
+        since = int(m.group(1))
+        while True:
+            evs = self.store.events_since(since, limit=500)
+            if any(e.get('ref_id') in ids and e.get('type') != 'card.state' and e.get('board') in (None, '', b) for e in evs):
+                return 'woke'
+            if len(evs) < 500:
+                return 'on'
+            since = evs[-1]['seq']
+
+    TRIAGE = {'accept': '확인대기', 'reject': '완료', 'dup': '완료', 'snooze': '보류'}
+
+    def post_triage(self, req):
+        b = self._board(req)
+        cid = unquote(req.params['id'])
+        body = req.json()
+        action = str(body.get('action') or '')
+        if action not in self.TRIAGE or self.TRIAGE[action] not in self.states:
+            self.trace.emit('triage.set', ok=False, st=400, why='action')
+            raise HttpError(400, 'action', {'allowed': list(self.TRIAGE), 'error': 'action'})
+        if action == 'accept':
+            note = '수락'
+        elif action == 'reject':
+            reason = ' '.join(str(body.get('reason') or '').split())[:200]
+            note = '거절: ' + reason if reason else '거절'
+        elif action == 'dup':
+            target = str(body.get('target') or '').strip()
+            if len(target) > 200:
+                self.trace.emit('triage.set', ok=False, st=400, why='target')
+                raise HttpError(400, 'target', {'error': 'target'})
+            if not target or target == cid or target not in {str(c.get('id')) for c in self.store.cards(b)}:
+                self.trace.emit('triage.set', ok=False, st=400, why='target')
+                raise HttpError(400, 'target', {'error': 'target'})
+            note = '중복: ' + target
+        else:
+            note = f'미룸 @{self.store.last_seq()}'
+        card = next((c for c in self.store.cards(b) if str(c.get('id')) == cid), None) if len(cid) <= 200 else None
+        if not card:
+            self.trace.emit('triage.set', ok=False, st=404, why='phantom')
+            raise HttpError(404, 'card', {'card': cid[:200]})
+        if not card.get('inbox'):                                  # 받은 칸 카드만 — 결함 · 결정으로 올린 카드는 상태 목록으로
+            self.trace.emit('triage.set', ok=False, st=400, why='not-inbox')
+            raise HttpError(400, 'not-inbox', {'error': 'not-inbox'})
+        try:
+            seq, _ = self.link.apply_state(cid, self.TRIAGE[action], '사람', note[:300])
+        except (LookupError, HttpError) as e:
+            if isinstance(e, HttpError) and e.status != 404:
+                raise
+            self.trace.emit('triage.set', ok=False, st=404, why='phantom')
+            raise HttpError(404, 'card', {'card': cid})
+        self.trace.emit('triage.set', ok=True, st=200, why=action)
+        st = self.store.card_states(b).get(cid) or {}
+        sn = self.snooze_of(b, cid, st) if st else ''
+        return json_response({'ok': True, 'seq': seq, 'state': dict(
+            {'state': st.get('state'), 'by': st.get('by') or '사람', 'at': _local(st.get('at')), 'note': st.get('note') or ''},
+            **({'snooze': sn} if sn else {}))})
 
     def post_promote(self, req):
         """받은 칸 카드 kq-<문의> → 결함 · 결정 카드 (kb card from-ask 와 같은 모양)."""

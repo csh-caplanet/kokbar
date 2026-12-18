@@ -104,6 +104,9 @@ html[data-mode="dark"] .btn.primary{color:#14161b}
 .chip[aria-pressed="true"]{border-color:var(--brand);background:var(--brand-soft);color:var(--brand);font-weight:700}
 .search{flex:1;min-width:180px;max-width:360px;min-height:34px;padding:0 12px;border:1px solid var(--line-2);border-radius:10px;background:var(--surface);color:var(--ink);font:inherit}
 .kbd{color:var(--muted);font-size:11.5px;margin-left:auto}
+.tri-hint{color:var(--muted);font-size:12px;margin-left:auto}.tri-hint kbd,.acts.tri kbd{border:1px solid var(--line-2);border-bottom-width:2px;border-radius:5px;padding:0 5px;font:11px ui-monospace,Menlo,monospace;background:var(--surface)}
+.acts.tri{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:6px 0}.tri-res{color:var(--ok);font-size:12.5px}.tri-res.woke{color:var(--warn)}
+.tri-dock{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);z-index:60;width:min(600px,calc(100vw - 24px));box-sizing:border-box;background:var(--surface);color:var(--ink);border:1px solid var(--line-2);border-radius:12px;box-shadow:var(--shadow);padding:10px 12px;display:flex;gap:8px;flex-wrap:wrap;align-items:center}.tri-dock label{font-size:12.5px;max-width:100%;overflow-wrap:anywhere}.tri-dock input{flex:1 1 180px;min-width:0;min-height:34px;padding:0 10px;border:1px solid var(--line-2);border-radius:8px;background:var(--surface);color:var(--ink);font:inherit}.tri-err{color:var(--bad);flex-basis:100%}.tri-err:empty{display:none}
 .kbd kbd{border:1px solid var(--line-2);border-bottom-width:2px;border-radius:5px;padding:0 5px;font:11px ui-monospace,Menlo,monospace;background:var(--surface)}
 h3.sec{font-size:13px;color:var(--muted);letter-spacing:.04em;margin:22px 0 8px;font-weight:700}
 
@@ -555,7 +558,7 @@ const drawNav = () => {
   const pn = Object.keys(props).filter((k) => byId(k)).length;
   let h = `<h2>한눈에</h2>${navBtn('home', '요약 · 먼저 할 것', 0)}<button type="button" class="n lv0${pn ? '' : ' zero'}" data-prop aria-current="${sel.f === 'decide' && sel.node === 'all'}" title="내가 할 것 — 제안에서 결정 · 고친 것 확인"><span class="caret"></span><span class="lb">결정 · 확인할 것</span>${mineCount('all') ? `<span class="tb new">${mineCount('all')}</span>` : ''}<span class="ct"></span></button>`;
   if (feat('/__x/outbox')) h += `<button type="button" class="n lv0" data-outbox aria-current="${sel.node === 'outbox'}" title="로컬에서 실제로 안 보내고 남긴 메일 · 문자 · 알림톡"><span class="caret"></span><span class="lb">보낸 편지함 (로컬)</span><span class="ct">${outboxN || ''}</span></button>`;
-  const showInbox = linkOn(), inboxN = D.inbox.filter((c) => state[c.id]?.state !== '완료').length;
+  const showInbox = linkOn(), inboxN = D.inbox.filter((c) => state[c.id]?.state !== '완료' && state[c.id]?.snooze !== 'on').length;
   if (showInbox) h += `<button type="button" class="n lv0${inboxN ? '' : ' zero'}" data-inboxnav aria-current="${sel.node === 'inbox'}" title="앱 막대(콕바)로 들어온 문의 — 결함 · 결정 수에 안 센다. 「카드로 올리기」 로 결함 · 결정 카드가 된다"><span class="caret"></span><span class="lb">콕바 받은 칸</span>${inboxN ? `<span class="tb new">새 ${inboxN}</span>` : ''}<span class="ct">${inboxN}</span></button>`;
   h += `<h2>구분 <small style="font-weight:400">— 할 일 · 실패 칸</small></h2>`;
   for (const c of CATS.filter((x) => !HIDDEN.has(x.k))) {
@@ -622,7 +625,18 @@ const LNOTES = {};        // 콕바 문의 id → 답 [{id,ts,kind,text}] (note.
 const KDET = {};          // 콕바 문의 id → {pins:[글]} (수신기 /history)
 let kdetAt = 0, kdetBusy = null;
 const ktabsHtml = (c) => kOn(c) ? `<div class="ktabs" role="tablist" aria-label="카드 보기"><button type="button" role="tab" data-ktab="card" aria-selected="${!KTAB.has(c.id)}">카드</button><button type="button" role="tab" data-ktab="kokbar" aria-selected="${KTAB.has(c.id)}">콕바${c.kokbar.images ? ' · 사진 ' + Number(c.kokbar.images) : ''}</button></div>` : '';
-const promoteHtml = (c) => `<div class="acts promote"><b>카드로 올리기</b><button type="button" class="btn sm primary" data-promote="defect">결함으로</button><button type="button" class="btn sm" data-promote="decision">결정할 것으로</button><small style="color:var(--muted)">올리기 전에는 결함 · 결정 수에 안 센다</small></div>`;
+/* 받은 칸 한 키 처리 (1.0.4) — 카드에 초점이 있을 때 a 수락 · x 거절 · d 중복 · s 미루기. 저장은 카드 상태(state · note) 그대로 */
+const TRIAGE_KEYS = { accept: 'a', reject: 'x', dup: 'd', snooze: 's' };
+const TRIAGE_T = { accept: '수락', reject: '거절', dup: '중복', snooze: '미루기' };
+const SNZ = /^미룸 @(\d+)$/;
+/* 키를 길게 누르면(repeat) 초점이 다음 카드로 옮겨 간 뒤 그 카드까지 처리된다 — repeat · 조합 입력은 무시. 초점이 카드 밖 단추 · 링크에 있으면 무시(다시 그려져 초점이 body 로 돌아온 것은 허용) */
+const triageFocusOk = (d) => d.contains(document.activeElement);   // 다시 그리면 초점이 풀린다 — 키는 카드를 누르거나 초점을 준 뒤에만
+const triageResult = (c) => { const st = state[c.id]; if (!st || !st.note) return '';
+  if (st.snooze === 'woke') return '<b class="tri-res woke">다시 나옴 — 미룬 뒤 새 활동이 있다</b>';
+  return /^(수락|거절|중복)/.test(st.note) ? `<b class="tri-res">${esc(st.note)}</b>` : ''; };
+const triageBtns = () => Object.keys(TRIAGE_KEYS).map((a) => `<button type="button" class="btn sm" data-triage="${a}" title="키 ${TRIAGE_KEYS[a]}">${TRIAGE_T[a]} <kbd>${TRIAGE_KEYS[a]}</kbd></button>`).join('');
+const triageHint = () => `<span class="tri-hint" data-triage-hint>카드에 초점 두고 ${Object.keys(TRIAGE_KEYS).map((a) => `<kbd>${TRIAGE_KEYS[a]}</kbd> ${TRIAGE_T[a]}`).join(' · ')}</span>`;
+const promoteHtml = (c) => `<div class="acts tri"><b>처리</b>${triageBtns()}${triageResult(c)}</div><div class="acts promote"><b>카드로 올리기</b><button type="button" class="btn sm primary" data-promote="defect">결함으로</button><button type="button" class="btn sm" data-promote="decision">결정할 것으로</button><small style="color:var(--muted)">올리기 전에는 결함 · 결정 수에 안 센다</small></div>`;
 const kbxInner = (c) => {
   const k = c.kokbar, ask = String(k.ask), det = KDET[ask], up = LK?.kokbar?.state === 'up';
   const pinsArr = Array.isArray(k.pins) ? k.pins : det ? det.pins : null, pinN = Array.isArray(k.pins) ? k.pins.length : Number(k.pins || 0);
@@ -798,15 +812,17 @@ ${outboxRows.length ? outboxRows.map((r) => `<details class="box"><summary><span
     return;
   }
   if (sel.node === 'inbox') {   // 콕바 받은 칸 — 최근 문의부터. 늘 통째로(몇 장 안 된다), 펼친 카드 · 탭은 지킨다
-    const keep = [...el.querySelectorAll('details[open][data-id]')].map((d) => d.dataset.id);
-    const cs = D.inbox.filter(passQ).sort((a, b) => String(b.kokbar?.at || '').localeCompare(String(a.kokbar?.at || '')) || String(b.id).localeCompare(String(a.id)));
+    const keep = [...el.querySelectorAll('details[open][data-id]')].map((d) => d.dataset.id), keepCur = cardsEls()[cur]?.dataset.id;
+    const snoozedN = D.inbox.filter((c) => state[c.id]?.snooze === 'on').length;
+    const cs = D.inbox.filter(passQ).filter((c) => state[c.id]?.snooze !== 'on').sort((a, b) => String(b.kokbar?.at || '').localeCompare(String(a.kokbar?.at || '')) || String(b.id).localeCompare(String(a.id)));
     cardSig.clear();
-    el.innerHTML = `<div class="crumb"><h2>콕바 받은 칸</h2><small>앱 막대로 들어온 문의 ${cs.length} · 결함 · 결정 수에 안 센다</small></div>
+    el.innerHTML = `<div class="crumb"><h2>콕바 받은 칸</h2><small>앱 막대로 들어온 문의 ${cs.length} · 결함 · 결정 수에 안 센다${snoozedN ? ` · 미룬 ${snoozedN}장은 새 활동이 생기면 다시 나온다` : ''}</small>${triageHint()}</div>
 <p class="help">세션은 콕바 수신기에서 이 문의를 이미 받았다. 결함 · 결정으로 따로 챙길 것만 <b>카드로 올리기</b> — 진행 단계에 들어간다.${linkOn() ? '' : ' 지금은 콕바 연동이 꺼져 있다.'}</p>`
       + (cs.length ? zone('inbox', `받은 문의 ${cs.length}`, cs.map((c, i) => { const x = cardHtml(c, i); cardSig.set(c.id, x); return x; }).join('')) : '<p class="empty">아직 받은 문의가 없다 — 앱 화면의 콕바 막대로 보낸 문의가 여기 쌓인다</p>');
     el.dataset.view = 'inbox';
     keep.forEach((id) => { const d = el.querySelector(`details[data-id="${CSS.escape(id)}"]`); if (d) d.open = true; });
-    cur = -1; if (cs.some((c) => KTAB.has(c.id))) kbFetch(); return;
+    cur = -1; if (keepCur) { const els = cardsEls(), i = els.findIndex((x) => x.dataset.id === keepCur); if (i >= 0) { cur = i; els[i].classList.add('cur'); } }   // 새 사건으로 다시 그려도 초점 카드를 지킨다
+    if (cs.some((c) => KTAB.has(c.id))) kbFetch(); return;
   }
   const node = sel.node, f = sel.f;
   const title = node === 'home' ? '요약 · 먼저 할 것' : node.split('/').map((x) => CATS.find((c) => c.k === x)?.t || x).join(' › ');
@@ -938,6 +954,7 @@ $('#list').addEventListener('click', (e) => {
     on ? KTAB.add(id) : KTAB.delete(id); d.classList.toggle('ktab-kokbar', on);
     d.querySelectorAll('.ktabs [data-ktab]').forEach((x) => x.setAttribute('aria-selected', String((x.dataset.ktab === 'kokbar') === on)));
     const x = d.querySelector('.kbx'); if (x) x.hidden = !on; if (on) kbFetch(); return; }
+  const trb = t.closest('[data-triage]'); if (trb) { triageAsk(trb.closest('details').dataset.id, trb.dataset.triage); return; }
   const pm = t.closest('[data-promote]');
   if (pm) { const id = pm.closest('details').dataset.id, type = pm.dataset.promote; pm.disabled = true;
     postJson('/cards/' + encodeURIComponent(id) + '/promote', { type }).then((r) => r.json().then((j) => ({ r, j }))).then(({ r, j }) => {
@@ -1023,6 +1040,35 @@ $('#lb').addEventListener('click', (e) => { if (e.target.closest('button') || e.
 const byId = (id) => D.cardMap.get(id);
 /* 상태 바꾸기 — 응답의 state 를 그대로 쓴다. 다른 탭 · 세션에는 허브 이벤트(card.state)로 간다 */
 const setState = (id, st, note) => postJson('/cards/' + encodeURIComponent(id) + '/state', { state: st, note: note || '' }).then((r) => { if (!r.ok) throw new Error('HTTP ' + r.status); return r; });
+/* 미룬 카드 — 미룬 뒤(사건 seq > 표시한 seq) 그 카드 · 짝 문의에 card.state 말고 다른 사건이 오면 다시 나온다 (서버 snooze_of 와 같은 규칙) */
+const wakeSnoozed = (ev, ids) => { const d = ev.data || {};
+  for (const [cid, st] of Object.entries(state)) { if (st.snooze !== 'on') continue; const m = SNZ.exec(st.note || ''); if (!m || ev.seq <= +m[1]) continue;
+    const ks = byId(cid)?.kokbar?.ask; const refs = [ev.ref_id, d.card_id, d.id, d.kokbar_ask, d.ask_id].filter(Boolean).map(String);
+    if (refs.includes(cid) || (ks && refs.includes(String(ks)))) { st.snooze = 'woke'; ids.add(cid); } } };
+let triDock = null;
+const triClose = (back) => { triDock?.remove(); triDock = null; if (back) { const d = cardsEls()[cur]; d?.querySelector('summary')?.focus({ preventScroll: true }); } };
+const triFlash = { accept: '수락 — 확인 대기로', reject: '거절', dup: '중복 처리', snooze: '미룸 — 새 활동이 생기면 다시 나온다' };
+const triage = async (id, action, extra) => {
+  const r = await postJson('/cards/' + encodeURIComponent(id) + '/triage', Object.assign({ action }, extra || {})).catch(() => null);
+  if (!r || !r.ok) { alertLine('처리하지 못했다 — ' + (r ? 'HTTP ' + r.status : '허브에 닿지 않는다')); return false; }
+  const j = await r.json(); if (newer('st:' + id, j.seq)) state[id] = Object.assign({}, j.state, { at: j.state.at || localTs() });   // 늦게 온 응답이 먼저 온 사건 상태를 덮지 않게
+  const i = cardsEls().findIndex((d) => d.dataset.id === id);
+  drawNav(); drawListKeep(); const n = cardsEls().length; if (n) setCur(Math.min(action === 'snooze' ? i : i + 1, n - 1));
+  flash(`카드 ${id} · ${triFlash[action]}`); return true; };
+/* 거절(이유 한 줄 · 비워도 됨) · 중복(어느 카드와 — 목록에서 고르거나 id 입력)은 아래 띄움줄에서 묻는다. 띄움줄은 #list 밖이라 새 사건으로 목록이 다시 그려져도 안 사라진다 */
+const triageAsk = (id, action) => {
+  if (action === 'accept' || action === 'snooze') { triClose(false); return triage(id, action); }
+  triClose(false);
+  const isDup = action === 'dup', dock = document.createElement('form'); dock.className = 'tri-dock'; dock.setAttribute('role', 'group'); dock.setAttribute('aria-label', `카드 ${id} ${TRIAGE_T[action]}`);
+  const others = (D.inbox || []).concat(D.cards || []).filter((c) => c.id !== id);
+  dock.innerHTML = `<label for="tri-in"><b>${TRIAGE_T[action]}</b> · ${esc(id)}</label><input id="tri-in" type="text" maxlength="200" autocomplete="off" ${isDup ? 'list="tri-ids" placeholder="어느 카드와 같나 — 카드 id" required' : 'placeholder="이유 한 줄 (비워도 됨)"'}>${isDup ? `<datalist id="tri-ids">${others.slice(0, 300).map((c) => `<option value="${esc(c.id)}">${esc(String(c.title || '').slice(0, 40))}</option>`).join('')}</datalist>` : ''}<button type="submit" class="btn sm primary">${TRIAGE_T[action]} 확정</button><button type="button" class="btn sm" data-tri-cancel>취소 <kbd>Esc</kbd></button><small class="tri-err" role="alert"></small>`;
+  dock.addEventListener('submit', async (e) => { e.preventDefault(); const v = $('#tri-in', dock).value.trim(), er = dock.querySelector('.tri-err');
+    if (isDup && !v) { er.textContent = '카드 id 를 적는다'; return; }
+    if (isDup && !others.some((c) => c.id === v)) { er.textContent = '그런 카드가 없다 — 목록에서 고른다'; return; }
+    const ok = await triage(id, action, isDup ? { target: v } : { reason: v }); if (ok) triClose(true); });
+  dock.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !e.isComposing) { e.preventDefault(); e.stopPropagation(); triClose(true); } });
+  dock.querySelector('[data-tri-cancel]').onclick = () => triClose(true);
+  document.body.append(dock); triDock = dock; $('#tri-in', dock).focus(); };
 const localTs = (v) => { const d = v ? new Date(v) : new Date(); if (isNaN(d)) return String(v || ''); const z = (n) => String(n).padStart(2, '0');
   return `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())} ${z(d.getHours())}:${z(d.getMinutes())}:${z(d.getSeconds())}`; };
 /* 서버 시각은 UTC(…Z) — 화면에는 로컬 「YYYY-MM-DD HH:MM:SS」 로 */
@@ -1246,7 +1292,9 @@ addEventListener('keydown', (e) => {
   else if (e.key === 'p') { picking ? finishPick() : pickOn(); }
   else if (e.key === 'v') setView(body.classList.contains('no-view'));
   else if (e.key === '/') { e.preventDefault(); $('#q')?.focus(); }
+  else if (sel.node === 'inbox' && d && !e.repeat && !e.isComposing && triageFocusOk(d)) { const a = Object.keys(TRIAGE_KEYS).find((k) => TRIAGE_KEYS[k] === e.key); if (a) { e.preventDefault(); triageAsk(d.dataset.id, a); } }
 });
+$('#list').addEventListener('focusin', (e) => { const d = e.target.closest?.('details.cd[data-id]'); if (!d) return; const els = cardsEls(), i = els.indexOf(d); if (i >= 0 && i !== cur) { cur = i; els.forEach((x, j) => x.classList.toggle('cur', j === i)); } });
 
 /* ── 채팅에서 카드 id 를 누르면 그 카드로 ── */
 document.addEventListener('kokbar-chat:card', (e) => {
@@ -1340,7 +1388,8 @@ const flushEv = () => {
   for (const ev of evs) {
     const d = ev.data || {};
     if (ev.board && ev.board !== BOARD) continue;
-    if (ev.type === 'card.state' && newer('st:' + d.card_id, ev.seq)) { state[d.card_id] = { state: d.state, by: d.by || '', at: normAt(d.at), note: d.note || '' }; ids.add(d.card_id); }
+    if (ev.type !== 'card.state') { wakeSnoozed(ev, ids); }
+    if (ev.type === 'card.state' && newer('st:' + d.card_id, ev.seq)) { state[d.card_id] = { state: d.state, by: d.by || '', at: normAt(d.at), note: d.note || '' }; if (d.state === '보류' && SNZ.test(d.note || '')) state[d.card_id].snooze = 'on'; ids.add(d.card_id); }
     else if (ev.type === 'card.data' && d.card && newer('cd:' + d.card.id, ev.seq)) {
       const i = ALL.cards.findIndex((c) => c.id === d.card.id); if (i >= 0) ALL.cards[i] = d.card; else ALL.cards.push(d.card); ids.add(d.card.id); data = true; }
     else if (ev.type === 'proposal.set' && newer('p:' + d.card_id, ev.seq)) {

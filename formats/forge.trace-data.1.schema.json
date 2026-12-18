@@ -214,6 +214,7 @@
                     "send.fail",
                     "chat.gap",
                     "bar.error",
+                    "bar.click",
                     "link.send",
                     "link.drop",
                     "link.inbox",

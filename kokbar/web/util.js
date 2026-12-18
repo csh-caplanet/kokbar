@@ -44,6 +44,19 @@ const pinNo = (i) => '①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲�
 // 문의 · 답을 묶는 열쇠 — --also 로 섞인 다른 수신기(src)의 같은 id 와 헷갈리지 않게 (출처, id) 로 묶는다
 const qk = (src, id) => (src || '') + '\u0000' + (id || '');
 const ours = (el) => !! el?.closest?.('[data-kokbar]');
+// 가림 (1.0.47, React Grab data-react-grab-ignore 벤치마크) — 앱 쪽 요소에 data-kokbar-ignore 가 있으면 그 요소와 그 아래는 짚을 수 없고(강조 · 핀 · 영역 · 여러 곳),
+//   다른 곳을 짚어 문의에 담는 글(구역 · 칸 · 표 머리 · 글자 · 영역 안 글 · 선택한 글자 · 열린 창 · 최근 동작 라벨)에서도 「(가림)」 으로 바뀐다. 값이 뭐든(빈 값 · "false" 도) 속성이 있으면 가림
+const IGN = '[data-kokbar-ignore]', MASKED = '(가림)';
+const ign = (n) => { const el = n && n.nodeType === 3 ? n.parentElement : n; return !! el?.closest?.(IGN); };
+// 요소의 글(textContent) — 요소 자신이 가림 안이면 통째로 「(가림)」, 안에 낀 가림 조각은 그 자리만 「(가림)」
+const textSafe = (el) => {
+    if ( ! el ) return '';
+    if ( ign(el) ) return MASKED;
+    if ( ! el.querySelector?.(IGN) ) return el.textContent ?? '';
+    const c = el.cloneNode(true);
+    c.querySelectorAll(IGN).forEach((x) => x.replaceWith(MASKED));
+    return c.textContent ?? '';
+};
 // 출처 (1.0.12) — 문의가 온 화면. 수신기가 origin(호스트:포트, 이어 묻기는 처음 문의의 것) · source(이름표) 를 준다.
 // 옛 수신기면 주소(url)의 호스트:포트로 본다. 같은 포트면 같은 화면으로 친다(localhost · 127.0.0.1 · 사내망 주소가 섞여도)
 const portOf = (h) => (String(h || '').match(/:(\d{1,5})$/) || [])[1] || '';
@@ -338,10 +351,12 @@ const actDescribe = (t) => {
     // 목록(select · datalist)의 option 글은 고른 값이다 — 이름 없음 (r48 R2, 목록형 select · multiple 은 option 에 click 이 간다)
     const inList = /^(option|optgroup|datalist)$/.test(tag) || !! el.closest?.('select,datalist');
     let name = '';
-    if ( ! secret && ! inEdit && ! inList ) name = actAttr(el, 'aria-label') || (actEditable(el) || holdsInput ? '' : actAttr(el, 'title') || String(el.textContent || ''));
+    if ( ! secret && ! inEdit && ! inList ) name = actAttr(el, 'aria-label') || (actEditable(el) || holdsInput ? '' : actAttr(el, 'title') || String(textSafe(el) || ''));
     if ( ACT_SECRET.test(actAttr(el, 'aria-label')) && actEditable(el) ) name = '';
-    return { tag: tag.replace(/[^a-z0-9-]/g, '').slice(0, 20), id: cpCut(actMask(el.id || ''), 60), role: actAttr(el, 'role').replace(/[^\w-]/g, '').slice(0, 30),
-        name: cpCut(actMask(cpCut(name, 200)), 40), sel: actSel(el) };
+    const hid = ign(el) || ign(t);   // 가림 요소는 이름 · id · 경로를 남기지 않는다 (1.0.47)
+    if ( hid ) name = MASKED;
+    return { tag: tag.replace(/[^a-z0-9-]/g, '').slice(0, 20), id: hid ? '' : cpCut(actMask(el.id || ''), 60), role: actAttr(el, 'role').replace(/[^\w-]/g, '').slice(0, 30),
+        name: cpCut(actMask(cpCut(name, 200)), 40), sel: hid ? MASKED : actSel(el) };
 };
 const act3 = (v) => Math.round(Math.min(1, Math.max(0, v)) * 1000) / 1000;
 // 클릭 한 건 — 콕바 자기 UI(막대 · 판 · 짚기 겹층 host 안)면 null
@@ -428,7 +443,7 @@ const cardChip = (card, atl) => {
 // ── 진단 기록 (trace, 1.0.46) — 「일이 제대로 흘렀나 · 어디서 어긋났나」. 막대 사건(bar.mount · conn.up/down · send.ok/fail · chat.gap · bar.error)을 링 버퍼에 쌓아 core.js 가
 //   수신기 POST /trace 로 보낸다. 칸 허용 목록뿐 — 글 · 입력 값 · 주소 · 예외 메시지는 싣지 않는다(예외는 이름만). 활동 기록(위)과 따로 · 같은 박자.
 const TR_MAX = 200;   // 링 버퍼 — 보낼 묶음(pend)까지 합쳐 센다. 넘치면 오래된 것부터 버리고 lost 로 셈
-const TR_EV = /^(?:bar\.mount|conn\.up|conn\.down|send\.ok|send\.fail|chat\.gap|bar\.error)$/;
+const TR_EV = /^(?:bar\.mount|conn\.up|conn\.down|send\.ok|send\.fail|chat\.gap|bar\.error|bar\.click)$/;
 const trInt = (v) => typeof v === 'number' && Number.isInteger(v) && v >= 0 && v < 1e15;
 // 허용 칸만 · 모양이 틀린 칸은 뺀다(why 는 [a-z0-9.-]{1,40}, cid 는 영숫자 _- 1~64, v 는 [0-9a-z.-]{1,20}). 모르는 ev · 시각 없음은 null
 const trClean = (e) => {
@@ -467,3 +482,62 @@ const atlNotes = (askUrl, origin) => { const a = String(askUrl || '').replace(/\
 const pingTool = (i) => ! i || typeof i !== 'object' ? '' : i.tool === 'kokbar' ? 'kokbar' : i.tool === 'atelier' && i.kokbar_compat === 1 ? 'atelier' : '';
 // Atelier v1 에 없는 주소 — Atelier 막대(preset atelier 같은 출처 · Atelier ping)는 부르지 않는다: 사진 초안 · 사람 완료(→ [완료 id] 알림) · 활동 기록 · 이어 물은 사슬
 const LITE_OFF = ['/draft', '/done', '/activity', '/context'];
+// ── 긴 내 질문 접기 (1.0.48, csh 「내가 질문한 거 길 수도 있으니 아코디언으로 접게」) ──
+//   본문은 한 벌만 두고 CSS line-clamp(--kq-lines 줄)로 자른다 — 넘칠 때(scrollHeight > clientHeight)만 단추가 보인다.
+//   글자 수 · 줄 수 · 띄어쓰기 없는 긴 글 · URL 이 모두 「높이」 하나로 판정된다. 닫힌 판이 열리거나 폭이 바뀌면 ResizeObserver 가 다시 잰다.
+//   펼친 열쇠는 이 페이지 메모리에만(KQ_OPEN) — 기록 · 채팅이 다시 그려져도 유지, 새로고침하면 접힘
+const KQ_OPEN = new Set();
+let kqSeq = 0;
+const kqBox = (inner, key, lines) => {
+    key = String(key ?? '').replace(/[\u0000\ufffd]/g, '|');   // qk 의 구분 글자 NUL 은 HTML 속성에서 U+FFFD 로 바뀐다 — 열쇠가 어긋나지 않게 미리 바꾼다
+    const open = KQ_OPEN.has(key), id = 'kq-' + (++kqSeq);
+    return `<div class="kq${open ? ' is-open' : ''}" data-kq="${esc(key)}" style="--kq-lines:${+lines || 5}"><div class="kq-body" id="${id}">${inner}</div>`
+        + `<button type="button" class="kq-btn" data-kq-btn hidden aria-expanded="${open}" aria-controls="${id}" aria-label="질문 전문 ${open ? '접기' : '펼치기'}">${open ? '접기 ▴' : '펼치기 ▾'}</button></div>`;
+};
+const kqToggle = (btn) => {
+    const box = btn.closest('.kq'), on = box.classList.toggle('is-open', ! box.classList.contains('is-open'));
+    if ( on ) { KQ_OPEN.add(box.dataset.kq); if ( KQ_OPEN.size > 300 ) KQ_OPEN.delete(KQ_OPEN.values().next().value); } else KQ_OPEN.delete(box.dataset.kq);
+    btn.setAttribute('aria-expanded', String(on)); btn.setAttribute('aria-label', '질문 전문 ' + (on ? '접기' : '펼치기')); btn.textContent = on ? '접기 ▴' : '펼치기 ▾';
+    return on;
+};
+// 넘침을 재서 단추를 보이거나 숨긴다
+const kqFit = (box) => {
+    const body = box.querySelector('.kq-body'), btn = box.querySelector('[data-kq-btn]');
+    if ( ! body || ! btn || ! body.offsetParent && ! body.getClientRects().length ) return;
+    const open = box.classList.contains('is-open');
+    if ( open ) box.classList.remove('is-open');   // 펼쳐 둔 채 다시 그려진 것도 잠깐 접어(같은 틱 · 그리기 전) 넘침을 잰다 — 안 그러면 접을 단추가 사라진다
+    box.dataset.over = body.scrollHeight > body.clientHeight + 1 ? '1' : '';
+    if ( open ) box.classList.add('is-open');
+    btn.hidden = ! box.dataset.over;
+};
+// 접힌 동안 잘려 안 보이는 링크로는 Tab 이 가지 않게(포커스가 가면 본문이 스크롤된다) — 보이는 줄의 링크는 그대로 · 펼치면 모두 되돌린다
+const kqTab = (box) => {
+    const body = box.querySelector('.kq-body'), hide = box.dataset.over && ! box.classList.contains('is-open'), bottom = hide ? body.getBoundingClientRect().bottom + 1 : 0;
+    box.querySelectorAll('.kq-body a').forEach((a) => { if ( hide && a.getBoundingClientRect().bottom > bottom ) a.setAttribute('tabindex', '-1'); else a.removeAttribute('tabindex'); });
+};
+// root(그림자 뿌리 · 채팅 상자) 한 곳에 붙인다 — 누름(위임) · 새로 그려진 본문 찾기(MutationObserver) · 폭 · 열림이 바뀌면 다시 재기(ResizeObserver)
+//   · 떨어져 나간 본문은 관찰을 풀고 · 키보드로 누른 단추가 다시 그려지면 포커스를 되돌린다(채팅이 새 답마다 innerHTML 을 바꾼다)
+const kqBind = (root) => {
+    if ( ! root || root._kq ) return;
+    root._kq = true;
+    const seen = new Set();
+    let focusKey = '', focusNth = 0;   // 같은 열쇠가 여럿(같은 앞선 질문을 두 문의가 이음)이면 몇 번째였는지도
+    const same = (k) => [...root.querySelectorAll('.kq')].filter((x) => x.dataset.kq === k);
+    const ro = typeof ResizeObserver === 'function' ? new ResizeObserver((es) => es.forEach((e) => { const b = e.target.closest('.kq'); if ( b ) { kqFit(b); kqTab(b); } })) : null;
+    const scan = () => {
+        for ( const body of seen ) if ( ! body.isConnected ) { ro?.unobserve(body); seen.delete(body); }
+        root.querySelectorAll('.kq:not([data-kq-on])').forEach((b) => { b.dataset.kqOn = '1'; const body = b.querySelector('.kq-body'); if ( body ) { seen.add(body); ro?.observe(body); } kqFit(b); kqTab(b); });
+        if ( focusKey && ! root.getRootNode().activeElement ) {
+            const c = same(focusKey), b = (c.length === 1 ? c[0] : null)?.querySelector('[data-kq-btn]');   // 같은 열쇠가 여럿이면 엉뚱한 곳으로 가느니 되돌리지 않는다
+            if ( b && ! b.hidden ) b.focus({ preventScroll: true });
+        }
+    };
+    let t = 0;
+    new MutationObserver(() => { if ( ! t ) t = requestAnimationFrame(() => { t = 0; scan(); }); }).observe(root, { childList: true, subtree: true });
+    root.addEventListener('click', (e) => { const b = e.target.closest?.('[data-kq-btn]'); if ( b ) { e.stopImmediatePropagation(); kqToggle(b); kqTab(b.closest('.kq')); focus(root.getRootNode().activeElement === b ? b : null); } });
+    const focus = (b) => { focusKey = b ? b.closest('.kq').dataset.kq : ''; focusNth = b ? same(focusKey).indexOf(b.closest('.kq')) : 0; };
+    root.addEventListener('focusin', (e) => focus(e.target.closest?.('[data-kq-btn]')));
+    // 단추에서 포커스가 나가면(다른 곳으로 · blur · 바깥 누름) 되돌릴 포커스를 버린다. 다시 그리느라 떨어진 단추는 같은 틱에 연결이 끊겨 남는다 — 한 틱 뒤에 보고 정한다
+    root.addEventListener('focusout', (e) => { const b = e.target; if ( ! b.closest?.('[data-kq-btn]') ) return; setTimeout(() => { if ( b.isConnected && ! root.getRootNode().activeElement?.closest?.('[data-kq-btn]') ) focus(null); }, 0); });
+    scan();
+};

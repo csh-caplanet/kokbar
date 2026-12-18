@@ -223,6 +223,13 @@ class TraceUnit(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
+    def test_bar_click_keeps_only_button_name(self):
+        """1.0.49 bar.click — 단추 이름(why)만, id · 글 · 선택자 · 엉뚱한 why 는 남기지 않는다"""
+        r = T.build(1, 'bar', 'bar.click', {'why': 'copy', 'id': 'fixture-id', 'text': 'x', 'selector': '#a', 'bt': 5})
+        self.assertEqual(r, {'t': 1, 'src': 'bar', 'ev': 'bar.click', 'why': 'copy', 'bt': 5})
+        r = T.build(1, 'bar', 'bar.click', {'why': 'private-fixture', 'id': 'fixture-id'})
+        self.assertEqual(r, {'t': 1, 'src': 'bar', 'ev': 'bar.click'})
+
     def put(self, rows, day=None):
         d = Path(self.base) / 'trace'
         d.mkdir(exist_ok=True)

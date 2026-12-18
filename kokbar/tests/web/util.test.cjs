@@ -16,7 +16,7 @@ const vm = require('vm');
 const ROOT = path.resolve(__dirname, '../..');
 const src = fs.readFileSync(path.join(ROOT, 'web/util.js'), 'utf8');
 const ctx = vm.createContext({ location: { origin: 'http://127.0.0.1:8794' }, URL, URLSearchParams, console, setTimeout, clearTimeout, AbortSignal, fetch: () => { throw new Error('no fetch'); } });
-vm.runInContext(src + '\n;globalThis.__u = { isWorkHead, placeOf, placeHref, tplOnly: typeof tplOnly === "function" ? tplOnly : null, WORK_TPL, workNotice: typeof workNotice === "function" ? workNotice : null, feedNotice: typeof feedNotice === "function" ? feedNotice : null, wkIsOpen: typeof wkIsOpen === "function" ? wkIsOpen : null, qk, cardHref: typeof cardHref === "function" ? cardHref : null, cardChip: typeof cardChip === "function" ? cardChip : null, atlShow: typeof atlShow === "function" ? atlShow : null, atlNotes: typeof atlNotes === "function" ? atlNotes : null, pingTool: typeof pingTool === "function" ? pingTool : null, LITE_OFF: typeof LITE_OFF === "undefined" ? null : LITE_OFF, hhmm };', ctx);
+vm.runInContext(src + '\n;globalThis.__u = { isWorkHead, placeOf, placeHref, tplOnly: typeof tplOnly === "function" ? tplOnly : null, WORK_TPL, workNotice: typeof workNotice === "function" ? workNotice : null, feedNotice: typeof feedNotice === "function" ? feedNotice : null, wkIsOpen: typeof wkIsOpen === "function" ? wkIsOpen : null, qk, cardHref: typeof cardHref === "function" ? cardHref : null, cardChip: typeof cardChip === "function" ? cardChip : null, atlShow: typeof atlShow === "function" ? atlShow : null, atlNotes: typeof atlNotes === "function" ? atlNotes : null, pingTool: typeof pingTool === "function" ? pingTool : null, LITE_OFF: typeof LITE_OFF === "undefined" ? null : LITE_OFF, hhmm, ign: typeof ign === "function" ? ign : null, textSafe: typeof textSafe === "function" ? textSafe : null, MASKED: typeof MASKED === "undefined" ? null : MASKED, kqBox: typeof kqBox === "function" ? kqBox : null, kqToggle: typeof kqToggle === "function" ? kqToggle : null, KQ_OPEN: typeof KQ_OPEN === "undefined" ? null : KQ_OPEN };', ctx);
 const u = ctx.__u;
 
 let bad = 0;
@@ -261,7 +261,7 @@ if ( u.feedNotice ) {
         const el = { tagName: tag.toUpperCase(), id: attrs.id || '', className: attrs.class || '', parentElement: null, children: kids, ...props,
             getAttribute: (n) => (n in attrs ? String(attrs[n]) : null), hasAttribute: (n) => n in attrs,
             get textContent() { return text + kids.map((c) => c.textContent).join(''); },
-            closest(sel) { for ( let x = this; x; x = x.parentElement ) { if ( sel === '[data-kokbar]' ? x.hasAttribute('data-kokbar') : false ) return x; } return null; },
+            closest(sel) { for ( let x = this; x; x = x.parentElement ) { if ( sel === '[data-kokbar]' ? x.hasAttribute('data-kokbar') : sel === '[data-kokbar-ignore]' ? x.hasAttribute('data-kokbar-ignore') : false ) return x; } return null; },
             querySelector(sel) { const walk = (n) => { for ( const c of n.children ) { const t = c.tagName.toLowerCase(); if ( /input|textarea|select/.test(t) || c.isContentEditable ) return c; const r = walk(c); if ( r ) return r; } return null; }; return sel ? walk(this) : null; } };
         kids.forEach((c) => { c.parentElement = el; });
         return el;
@@ -285,6 +285,8 @@ if ( u.feedNotice ) {
         mk('nav', {}, '', [lab]);
         const dl = A.actDescribe(lab);
         check('7 묘사 aria-label · 가림 · role', dl.name === '회원 *** 보기' && dl.role === 'link', dl);
+        const igb = mk('button', { 'data-kokbar-ignore': '', id: 'ASECRET' }, 'ASECRET');
+        check('11 활동 기록 — 가림 단추는 이름이 (가림)', A.actDescribe(igb).name === '(가림)' && ! JSON.stringify(A.actDescribe(igb)).includes('ASECRET'), A.actDescribe(igb));
         const long = mk('div', { role: 'button' }, '가'.repeat(80));
         check('7 이름 40자', A.actDescribe(long).name.length === 40, A.actDescribe(long).name.length);
         // 입력값 안 모음 — input · textarea · select 의 value · 글자, contenteditable 안 글, 비밀번호 칸 이름표
@@ -600,6 +602,28 @@ if ( u.feedNotice ) {
         check('14 빈 버퍼는 null', T.trNext(T.trBuf(), () => 'x') === null);
         check('14 trDone 뒤에는 새 묶음(lost 1 실림)', (() => { const n = T.trNext(o, () => 'bid3'); return n && n.bid === 'bid3' && n.lost === 1; })());
     }
+}
+// 11 data-kokbar-ignore (1.0.47) — ign(요소 · 글 조각 · 그 아래) · textSafe(가림 조각은 「(가림)」 으로, 요소 자신이 가림 안이면 통째로)
+{
+    const mk = (hidden, kids) => { const el = { nodeType: 1, textContent: kids.map((c) => c.textContent ?? c).join(''), closest: (s) => (s === '[data-kokbar-ignore]' && hidden ? el : null), querySelector: (s) => (s === '[data-kokbar-ignore]' ? kids.find((c) => c.hidden) || null : null), cloneNode: () => ({ textContent: kids.map((c) => (c.hidden ? '(가림)' : c.textContent ?? c)).join(''), querySelectorAll: () => ({ forEach: () => {} }) }) }; return el; };
+    const plain = { nodeType: 1, textContent: '공개', closest: () => null, querySelector: () => null };
+    check('11 ign — 가림 안 요소 true · 공개 요소 false · null false', typeof u.ign === 'function' && u.ign(mk(true, [])) === true && u.ign(plain) === false && u.ign(null) === false);
+    check('11 ign — 글 조각(nodeType 3)은 부모로 본다', typeof u.ign === 'function' && u.ign({ nodeType: 3, parentElement: mk(true, []) }) === true && u.ign({ nodeType: 3, parentElement: plain }) === false);
+    check('11 textSafe — 공개 요소는 글 그대로 · 가림 안은 (가림)', typeof u.textSafe === 'function' && u.textSafe(plain) === '공개' && u.textSafe(mk(true, [])) === '(가림)' && u.MASKED === '(가림)');
+}
+// 12 긴 질문 접기 (1.0.48) — kqBox(글 · 열쇠 · 줄 수) 한 벌 · 단추 · 열쇠 기억(KQ_OPEN) · 이스케이프
+{
+    const h = typeof u.kqBox === 'function' ? u.kqBox('<p>질문</p>', 'k"<1', 5) : '';
+    check('12 kqBox — 본문 한 벌 · 단추(aria-expanded=false · aria-controls) · 줄 수 변수 · 열쇠 이스케이프', /class="kq"/.test(h) && (h.match(/<p>질문<\/p>/g) || []).length === 1 && /<button[^>]+data-kq-btn[^>]+aria-expanded="false"[^>]+hidden|<button[^>]+hidden[^>]+aria-expanded="false"/.test(h) && /aria-controls="kq-\d+"/.test(h) && /--kq-lines:5/.test(h) && ! /data-kq="k"</.test(h) && /data-kq="k&quot;&lt;1"/.test(h), h);
+    if ( u.KQ_OPEN ) u.KQ_OPEN.add('열림');
+    const o = typeof u.kqBox === 'function' ? u.kqBox('x', '열림', 3) : '';
+    check('12 kqBox — 펼쳐 둔 열쇠는 is-open · aria-expanded=true 로 다시 그려진다', /class="kq is-open"/.test(o) && /aria-expanded="true"/.test(o), o);
+    const nul = typeof u.kqBox === 'function' ? u.kqBox('x', 'a\u0000b', 3) : '';
+    check('12 kqBox — 열쇠의 NUL(qk 구분 글자)은 속성에서 깨지지 않게 바꾼다', /data-kq="a\|b"/.test(nul), nul);
+    const el = { classList: { _s: new Set(), toggle(c, on) { on ? this._s.add(c) : this._s.delete(c); return on; }, contains(c) { return this._s.has(c); } }, dataset: { kq: 'z' }, setAttribute(a, v) { this[a] = v; } };
+    const btn = { setAttribute(a, v) { this[a] = v; }, textContent: '', closest: () => el };
+    if ( typeof u.kqToggle === 'function' ) { u.kqToggle(btn); }
+    check('12 kqToggle — 열면 열쇠 기억 · 다시 누르면 지움 · aria-expanded 따라감', typeof u.kqToggle === 'function' && u.KQ_OPEN.has('z') && btn['aria-expanded'] === 'true' && (u.kqToggle(btn), ! u.KQ_OPEN.has('z') && btn['aria-expanded'] === 'false'));
 }
 console.log(bad ? `FAILED (${bad})` : 'OK');
 process.exit(bad ? 1 : 0);

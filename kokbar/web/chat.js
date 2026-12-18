@@ -19,7 +19,8 @@ function makeChat(k) {
       <div class="kbc-ctx"><span></span><button type="button" aria-label="붙인 카드 빼기">×</button></div>
       <div class="kbc-in"><div class="kbc-kind" role="group" aria-label="보낼 말의 종류"><button type="button" data-k="요청" aria-pressed="true">요청 — 고쳐 줘</button><button type="button" data-k="질문" aria-pressed="false">질문 — 답만</button><small>Enter 보내기 · Shift+Enter 줄바꿈</small></div>
         <div class="kbc-pics" hidden></div><div class="kbc-in-row"><textarea rows="1" placeholder="세션에 바로 말하기 · 복사한 그림은 ⌘V" aria-label="세션에 보낼 말"></textarea><button type="button" class="kbc-send">보내기</button></div></div>`;
-    L.append(pill, box);
+    if ( k.cfg.chatPill || ! k.bar ) L.append(pill, box); else L.append(box);   // 알약은 켠 사이트만 — 아니면 막대 ⋯ 메뉴의 「채팅」(1.0.49)
+    kqBind(box);   // 채팅 안의 긴 내 말 접기 (1.0.48)
     const $ = (s) => box.querySelector(s);
     const logEl = $('.kbc-log'), ta = $('textarea'), sendB = $('.kbc-send'), sub = $('[data-kbc-sub]'), ctxEl = $('.kbc-ctx'), picsEl = $('.kbc-pics');
     let laterOpen = false, sending = false, kind = '요청', filt = sessionStorage.getItem('kbc-filter') || 'all', ctx = null, rows = [], lastKey = '', up = null, local = [], pics = [];
@@ -27,13 +28,13 @@ function makeChat(k) {
     let seen = +localStorage.getItem(SEEN_KEY);
     if ( ! seen ) { seen = Date.now(); localStorage.setItem(SEEN_KEY, seen); }
 
-    const barBtn = k.bar?.addButton('<i class="kbc-dot" aria-hidden="true"></i>' + k.bar.icon('chat') + '<span class="kbc-n"></span>', () => toggle(! box.classList.contains('open')), '채팅 — 작업 세션과 채팅 · 카드의 「세션에 보내기」 도 여기로 온다');
+    const barBtn = k.bar?.addButton('<i class="kbc-dot" aria-hidden="true"></i>' + k.bar.icon('chat') + '<span class="kbc-n"></span>', () => toggle(! box.classList.contains('open')), '채팅 — 작업 세션과 채팅 · 카드의 「세션에 보내기」 도 여기로 온다', '채팅');
     barBtn?.classList.add('is-chat');   // 좁은 화면에서는 오른쪽 아래 「채팅」 단추가 같은 일을 해 막대에서 뺀다 (1.0.28)
     if ( barBtn ) barBtn.setAttribute('part', 'chat-btn');
     const each = (sel, fn) => [L, k.bar?.root].forEach((r) => r?.querySelectorAll(sel).forEach(fn));
 
     const isOpen = () => box.classList.contains('open');
-    const markSeen = () => { seen = Date.now(); localStorage.setItem(SEEN_KEY, seen); each('.kbc-n', (n) => n.classList.remove('has')); };
+    const markSeen = () => { seen = Date.now(); localStorage.setItem(SEEN_KEY, seen); each('.kbc-n', (n) => n.classList.remove('has')); k.bar?.root.querySelector('.bar')?.classList.remove('chat-new'); };
     const wide = () => innerWidth > 600;
     const toggle = (on) => {
         box.classList.toggle('open', on);
@@ -42,7 +43,7 @@ function makeChat(k) {
         k.bar?.host.toggleAttribute('data-chat-open', on);
         sessionStorage.setItem('kbc-open', on ? '1' : '');
         if ( on ) { restorePos(); markSeen(); setTimeout(() => ta.focus(), 30); logEl.scrollTop = logEl.scrollHeight; }
-        else if ( box.contains(L.activeElement) ) pill.focus();
+        else if ( box.contains(L.activeElement) ) (pill.isConnected ? pill : k.bar?.root.querySelector('[data-more]'))?.focus();
     };
     let pillMoved = false;
     pill.onclick = () => { if ( pillMoved ) { pillMoved = false; return; } toggle(! isOpen()); };
@@ -187,7 +188,7 @@ function makeChat(k) {
             return ''; };
         const rowH = (r) => `<div class="kbc-row ${r.who}${r.kind ? ' k-' + esc(r.kind) : ''}"><span class="kbc-t">${qa(r)}${r.src ? `<span class="kbc-src" title="${esc(r.src)} 에서 온 것 — 읽기만">${esc(r.src)}</span>` : ''}${r.who === 'me' && r.origin && ! isHere(r) ? `<span class="kbc-src is-other" data-src-tag title="${esc(srcTip(r))} — 이 화면이 아닌 곳의 문의">${esc(srcName(r))}</span>` : ''}${esc(String(r.at).slice(5, 16))}${r.who === 'me'
                 ? ` · <span class="kbc-tag">${esc(r.label || '요청')}</span><span class="kbc-tag">${r.done || r.ended ? '처리함' : r.canceled ? '취소함' : r.heard ? '작업 중' : '받음'}</span>${idb(r.id)}${cancel(r)}`
-                : (r.kind ? ` · <span class="kbc-k" data-kind="${esc(r.kind)}">${esc(r.kind)}</span>` : '') + idb(r.ask, '↩ ')}</span>${card(r)}${r.who === 'me' ? esc(r.text) : fmtText(r.text, { fold: 5 })}${tail(r)}</div>`;
+                : (r.kind ? ` · <span class="kbc-k" data-kind="${esc(r.kind)}">${esc(r.kind)}</span>` : '') + idb(r.ask, '↩ ')}</span>${card(r)}${r.who === 'me' ? kqBox(esc(r.text), 'c|' + r.key, 4) : fmtText(r.text, { fold: 5 })}${tail(r)}</div>`;
         const later = list.filter(laterOf);
         logEl.innerHTML = (list.length
             ? list.filter((r) => ! laterOf(r)).map(rowH).join('')
@@ -197,7 +198,7 @@ function makeChat(k) {
         if ( stick || ! isOpen() ) logEl.scrollTop = logEl.scrollHeight;
         const unread = rows.filter((r) => r.who === 'ai' && when(r.at) > seen).length;
         if ( isOpen() && ! document.hidden ) markSeen();
-        else each('.kbc-n', (n) => { n.textContent = unread; n.classList.toggle('has', unread > 0); });
+        else { each('.kbc-n', (n) => { n.textContent = unread; n.classList.toggle('has', unread > 0); }); k.bar?.root.querySelector('.bar')?.classList.toggle('chat-new', unread > 0); }
     };
 
     // 코어가 기록 · 세션의 말을 읽을 때마다 부른다

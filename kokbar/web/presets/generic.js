@@ -20,19 +20,19 @@ PRESETS.generic = {
         field: 'label, .field, fieldset',
         fieldLabel: ':scope > span:first-child, :scope > label, :scope > legend',
     },
-    screen: () => document.title,
+    screen: () => { const t = document.querySelector('title:not(svg *)'); return t && ign(t) ? MASKED : document.title; },
     modal: () => {
-        const m = [...document.querySelectorAll('dialog[open], [role="dialog"], [aria-modal="true"]')].find((x) => shown(x) && ! ours(x));
-        return m ? short(m.getAttribute('aria-label') || m.querySelector('h1, h2, h3, header')?.textContent || '', 40) : '';
+        const m = [...document.querySelectorAll('dialog[open], [role="dialog"], [aria-modal="true"]')].find((x) => shown(x) && ! ours(x) && ! ign(x));   // 가림 창(data-kokbar-ignore)은 열린 창으로 안 친다 (1.0.47)
+        return m ? short(m.getAttribute('aria-label') || textSafe(m.querySelector('h1, h2, h3, header')) || '', 40) : '';
     },
     snapshot: () => {
         const lines = [];
-        const h1 = [...document.querySelectorAll('h1')].find((x) => shown(x) && ! ours(x));
-        if ( h1 ) lines.push(`제목: ${short(h1.textContent, 50)}`);
+        const h1 = [...document.querySelectorAll('h1')].find((x) => shown(x) && ! ours(x) && ! ign(x));
+        if ( h1 ) lines.push(`제목: ${short(textSafe(h1), 50)}`);
         const q = [...new URLSearchParams(location.search)].filter((kv) => kv[1] !== '');
         if ( q.length ) lines.push('주소 조건: ' + q.slice(0, 12).map((kv) => `${kv[0]}=${short(kv[1], 30)}`).join(' · '));
-        const tabs = [...document.querySelectorAll('[role="tab"][aria-selected="true"]')].filter(shown);
-        if ( tabs.length ) lines.push('켜진 탭: ' + tabs.slice(0, 6).map((t) => short(t.textContent, 20)).join(' · '));
+        const tabs = [...document.querySelectorAll('[role="tab"][aria-selected="true"]')].filter((t) => shown(t) && ! ign(t));
+        if ( tabs.length ) lines.push('켜진 탭: ' + tabs.slice(0, 6).map((t) => short(textSafe(t), 20)).join(' · '));
         return lines;
     },
 };

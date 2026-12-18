@@ -72,6 +72,7 @@
 | `send.fail` | bar | 문의 보내기 실패 |
 | `chat.gap` | bar | 채팅 줄이 건너뜀 |
 | `bar.error` | bar | 막대 안의 오류 (`why` = lost 면 못 보낸 묶음 `n`) |
+| `bar.click` | bar | 막대 단추를 누름 (1.0.49) — `why` = 단추 이름뿐(history · pick · ask · more · copy · marks · chat · work · kokbar). 글 · 선택자 · 화면 값은 싣지 않는다 |
 | `link.send` | at | Atelier → 수신기 보냄 |
 | `link.drop` | at | 연동에서 버려짐 |
 | `link.inbox` | at | 연동 편지함 적용 |

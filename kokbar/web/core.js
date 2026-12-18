@@ -28,6 +28,7 @@ function mount(opts) {
         // 진행 중 항목의 감독 확인 기록(1.0.6) — {"ask:<id>": {at, alive, seen, why}}. 없으면 답 시각만 쓴다
         checkedUrl: opts.checkedUrl || (typeof P.checkedUrl === 'function' ? P.checkedUrl(askUrl) : P.checkedUrl) || '',
         chat: opts.chat !== false && opts.chat !== 'off',
+        chatPill: opts.chatPill !== undefined ? opts.chatPill === true || opts.chatPill === 'on' : P.chatPill === true,   // 오른쪽 아래 떠 있는 「채팅」 알약 — 1.0.49 부터 기본 꺼짐(막대 ⋯ 메뉴의 「채팅」으로 연다). data-chat-pill="on" 으로 켠다
         chatTitle: opts.chatTitle || P.chatTitle || '세션 채팅',
         label: opts.label || P.label,
         mount: opts.mount !== undefined ? opts.mount : P.mount,
@@ -268,8 +269,8 @@ function mount(opts) {
     }
     if ( actOn ) {
         // 짚는 중 누름은 막대가 막는다(화면은 아무것도 안 함) — 남기지 않는다. Alt+누르기는 화면으로 가므로 남긴다 (1.0.41, F110)
-        k.on(document, 'click', (e) => { const t = e.composedPath?.()[0] || e.target; if ( ours(t) || ours(e.target) ) return; if ( document.documentElement?.classList?.contains('kokbar-picking') && ! e.altKey ) return; const d = actEl(t); if ( d ) pushAct(`클릭 ${d} · ${maskPath(location.pathname)}`); }, { capture: true, passive: true });
-        k.on(document, 'submit', (e) => { if ( ours(e.target) ) return; pushAct(`제출 ${actEl(e.target) || 'form'} · ${maskPath(location.pathname)}`); }, { capture: true, passive: true });
+        k.on(document, 'click', (e) => { const t = e.composedPath?.()[0] || e.target; if ( ours(t) || ours(e.target) ) return; if ( document.documentElement?.classList?.contains('kokbar-picking') && ! e.altKey ) return; const d = ign(t) ? '(가림)' : actEl(t); if ( d ) pushAct(`클릭 ${d} · ${maskPath(location.pathname)}`); }, { capture: true, passive: true });
+        k.on(document, 'submit', (e) => { if ( ours(e.target) ) return; pushAct(`제출 ${ign(e.target) ? '(가림)' : actEl(e.target) || 'form'} · ${maskPath(location.pathname)}`); }, { capture: true, passive: true });
         k.onRoute((how) => moved(how === 'popstate' ? '뒤로 · 앞으로' : ''));
     }
     k.actions = () => actOn && acts.length ? [`최근 동작 (${acts.length}, 오래된 것부터):\n` + acts.map((t) => '  - ' + t).join('\n')] : [];
@@ -661,8 +662,9 @@ function mount(opts) {
     const sent = { state: '', pending: 0, was: new Set(), doneT: 0 };
     const paintSent = (state, n) => {
         sent.state = state; sent.pending = n || 0;
-        k.bar?.paintSent(state);
+        k.bar?.paintSent(state, n);
         [layer, k.bar?.root].forEach((r) => r?.querySelectorAll('.kbc-dot').forEach((x) => x.classList.toggle('is-busy', state === 'busy')));
+        k.bar?.root.querySelector('.bar')?.classList.toggle('chat-busy', state === 'busy');   // 1.0.49 — 채팅은 ⋯ 안이라 ⋯ 단추에 처리 중 고리
         k.sr(state === 'busy' ? `세션이 요청${n > 1 ? ' ' + n + '건을' : '을'} 받아 처리하는 중` : state === 'done' ? '세션의 답이 왔다' : '');
         k.emit('state', state);
     };
@@ -837,7 +839,7 @@ const fromTag = (s) => {
     if ( current ) return;
     let origin = '';
     try { origin = s.src ? new URL(s.src, location.href).origin : ''; } catch (e) {}
-    const o = { project: d.project, preset: d.preset, askUrl: d.askUrl, origin, chat: d.chat !== 'off', globalPaste: d.globalPaste, chatNotes: d.chatNotes, chatTitle: d.chatTitle,
+    const o = { project: d.project, preset: d.preset, askUrl: d.askUrl, origin, chat: d.chat !== 'off', chatPill: d.chatPill, globalPaste: d.globalPaste, chatNotes: d.chatNotes, chatTitle: d.chatTitle,
         historyUrl: d.historyUrl, checkedUrl: d.checkedUrl, screen: d.screen, mount: d.mount, align: d.align, label: d.label, nonce: d.nonce || s.nonce, actions: d.actions, activity: d.activity, trace: d.trace,
         hosts: d.hosts ? d.hosts.split(',').map((h) => h.trim()).filter(Boolean) : undefined };
     Object.keys(o).forEach((key) => o[key] === undefined && delete o[key]);

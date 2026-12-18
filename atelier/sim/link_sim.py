@@ -833,6 +833,7 @@ def extra_catalog18(rx, web):
         env2 = dict(env, KB_ROOT=str(FORGE / 'kokbar'), KB_WORK=str(work))
         t = subprocess.run(['node', str(FORGE / '.tmp/kokbar-lab/r48/test/run-catalog.mjs'), '18'], env=env2, capture_output=True, text=True, timeout=300)
         line = (t.stdout.strip().splitlines() or [''])[-1]
+        OUT.mkdir(parents=True, exist_ok=True)   # 그날 첫 실행이면 out/<날짜>/ 가 아직 없다 (r03: FileNotFoundError)
         (OUT / 'catalog-18.log').write_text(t.stdout + t.stderr, encoding='utf-8')
         rec('cat-18', 'a·c', 'python', None, '375·1440', 'playwright', t.returncode == 0 and '"ok":true' in line, line[:200])
     finally:

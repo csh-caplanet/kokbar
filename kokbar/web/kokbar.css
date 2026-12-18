@@ -294,8 +294,7 @@ button:focus-visible,textarea:focus-visible,a:focus-visible,summary:focus-visibl
   .bar{flex-wrap:wrap;max-width:calc(100vw - 150px);background:var(--k-surface);box-shadow:0 6px 18px rgba(0,0,0,.22)}
   .bar>.btn{display:none}
   .bar.is-open>.btn{display:inline-flex;min-height:32px}   /* 펼치면 단추(복사 · 짚기 · 기록 · 문의) */
-  /* 펼쳐도 한 줄 (1.0.28, csh 2026-11-19 모바일 캡처 — 두 줄로 접혀 겹쳤다): 채팅은 오른쪽 아래 「채팅」 단추와 같아 빼고, 상태 글은 점 · 색으로만 */
-  .bar.is-open>.btn.is-chat{display:none}
+  /* 펼쳐도 한 줄 (1.0.28): 상태 글은 점 · 색으로만. 채팅은 1.0.49 부터 ⋯ 메뉴 안 */
   .bar.is-open{flex-wrap:nowrap}
   .bar.is-open .badge [data-label]{display:none}
   .bar>.btn.ico{width:32px;height:32px}
@@ -552,3 +551,48 @@ button:focus-visible,textarea:focus-visible,a:focus-visible,summary:focus-visibl
 a.h-card:hover,a.h-card:focus-visible{background:color-mix(in srgb,var(--k-accent) 12%,transparent);text-decoration:underline}
 .h-card i{font-style:normal;font-weight:400;color:var(--k-muted)}
 .h-card.is-off{border-style:dashed;color:var(--k-muted)}
+
+/* 긴 내 질문 접기 (1.0.48) — 본문 한 벌을 --kq-lines 줄로 자르고(…), 넘칠 때만 단추 */
+.kq{min-width:0}
+.kq-body{min-width:0;overflow-wrap:anywhere}
+.kq-body>.fx{display:block}   /* grid 면 line-clamp 가 안 먹는다 */
+.kq-body>.fx>*+*{margin-top:4px}
+.kq-body .fx-l{display:block}
+.kq-body .fx-l>li+li{margin-top:2px}
+.kq-body a,.kq-body code{overflow-wrap:anywhere;word-break:break-all}
+.kq:not(.is-open) .kq-body{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:var(--kq-lines,5);overflow:hidden}
+.kq-btn{display:inline-flex;align-items:center;min-height:32px;margin:.15rem 0 0;padding:0 .5rem;border:1px solid var(--k-line);border-radius:8px;background:var(--k-surface);color:var(--k-ink);font-family:inherit;font-size:12px;font-weight:600;line-height:1;cursor:pointer}
+.kq-btn[hidden]{display:none}
+.kq-btn:focus-visible{outline:2px solid var(--k-primary);outline-offset:2px}
+@media (max-width:640px){.kq-btn{min-height:44px;padding:0 .8rem}}
+
+/* ── 1.0.49 막대 4칸(기록 · 짚기 · 문의 · ⋯) — 알약은 넓은 화면에서 숨기고, 처리 중 · 답 옴 · 끊김은 단추 모서리로 ── */
+@media (min-width:769px){.badge{display:none}}
+.badge .dn{display:none;width:7px;height:7px;border-radius:50%;background:#fff}
+.bar[data-sent=done] .badge .dn{display:inline-block}
+.bar.is-unlinked .badge .dn{display:none}
+.btn .ring,.btn .dn{position:absolute;display:none;border-radius:50%;pointer-events:none}
+.btn .ring{top:1px;left:1px;width:9px;height:9px;border:2px solid color-mix(in srgb,#0e7490 30%,transparent);border-top-color:#0e7490;animation:k-spin .9s linear infinite}
+.btn .dn{top:3px;right:3px;width:8px;height:8px;background:#4318ff;box-shadow:0 0 0 2px var(--k-surface)}
+.btn .pend{position:absolute;display:none;bottom:-4px;right:-6px;min-width:15px;height:15px;padding:0 4px;border-radius:999px;background:#0e7490;color:#fff;font:700 10px/15px system-ui,sans-serif;text-align:center;font-variant-numeric:tabular-nums}
+.bar[data-sent=busy]:not(.is-unlinked) [data-history] .ring{display:block}
+.bar[data-sent=busy]:not(.is-unlinked) [data-history] .pend:not(:empty){display:block}
+.bar[data-sent=done]:not(.is-unlinked) [data-history] .dn{display:block}
+.bar.chat-busy:not(.is-unlinked) [data-more] .ring{display:block}
+.bar.chat-new [data-more] .dn{display:block}
+/* 연결 끊김(빨강) — 알약이 하던 일을 문의 점 · 막대 테두리가 맡는다. 끊김은 처리 중 · 답 옴보다 앞선다 */
+.bar.is-unlinked{border-style:solid;border-color:#c53030}
+.bar.is-unlinked [data-ask] .dot{background:#c53030;box-shadow:0 0 0 3px rgba(197,48,48,.22)}
+.more-menu{position:absolute;top:calc(100% + .5rem);right:0;z-index:4;min-width:11.5rem;padding:.3rem;border:1px solid var(--k-line);border-radius:12px;background:var(--k-surface);color:var(--k-text);box-shadow:0 18px 44px rgba(27,37,89,.22);white-space:normal;letter-spacing:normal;font-size:13px}
+.more-menu[hidden]{display:none}
+:host(.k-left) .more-menu{left:0;right:auto}
+.more-menu .mi{display:flex;width:100%;justify-content:flex-start;gap:.6rem;min-height:34px;padding:.3rem .65rem;border-radius:8px;text-align:left}
+.more-menu .mi svg{order:1}.more-menu .mi .ml{order:2;flex:1}.more-menu .mi .kbc-n,.more-menu .mi .mk-n{order:3}.more-menu .mi .kbc-dot{order:0}
+.more-menu .mi .mk-n{position:static}
+.more-menu .mi:focus-visible{outline-offset:-2px}
+.more-menu [data-tip]::after{display:none!important}
+@media (max-width:768px){
+  .more-menu,:host(.k-left) .more-menu{position:fixed;left:8px;right:auto;top:auto;bottom:64px;width:12.5rem;margin-left:0!important}
+  .bar:not(.is-open)>.badge{display:inline-flex}
+}
+@media (prefers-reduced-motion:reduce){.btn .ring{animation:none}}

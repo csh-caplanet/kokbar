@@ -56,9 +56,10 @@ FILE_RE = re.compile(r'([0-9]{4}-[0-9]{2}-[0-9]{2})\.jsonl')
 DIGITS = re.compile(r'[0-9]{5,}')
 FIELDS = ('t', 'src', 'ev', 'id', 'cid', 'ok', 'st', 'why', 'ms', 'v', 'o', 'n', 'bt')   # 형식 v1 — 문서 trace.md 의 칸 표와 같아야 한다 (시험)
 SRCS = ('rx', 'bar', 'say', 'at', 'ui')
-BAR_EVS = ('bar.mount', 'conn.up', 'conn.down', 'send.ok', 'send.fail', 'chat.gap', 'bar.error')
+CLICK_BTNS = ('history', 'pick', 'ask', 'more', 'copy', 'marks', 'chat', 'work', 'kokbar')
+BAR_EVS = ('bar.mount', 'conn.up', 'conn.down', 'send.ok', 'send.fail', 'chat.gap', 'bar.error', 'bar.click')
 EVENTS = ('serve.start', 'serve.stop', 'ask.recv', 'ask.reject', 'ask.dup', 'forge.recv', 'note.say', 'ask.done', 'ask.stuck', 'link.state', 'rx.error',
-          'bar.mount', 'conn.up', 'conn.down', 'send.ok', 'send.fail', 'chat.gap', 'bar.error',
+          'bar.mount', 'conn.up', 'conn.down', 'send.ok', 'send.fail', 'chat.gap', 'bar.error', 'bar.click',
           'link.send', 'link.drop', 'link.inbox', 'card.source', 'proxy.fail',
           'sync.retry', 'recovered', 'note.link', 'state.set', 'nogo.load', 'nogo.block', 'link.stuck', 'ui.error')   # 형식 v1 — trace.md 의 ev 표와 같은 차례
 ERR_EVS = ('rx.error', 'bar.error', 'ask.reject', 'ask.stuck', 'conn.down', 'send.fail', 'chat.gap', 'link.drop', 'proxy.fail')
@@ -101,6 +102,14 @@ def build(t, src, ev, d):
     if src not in SRCS or ev not in EVENTS:
         return None
     r = {'t': t, 'src': src, 'ev': ev}
+    if ev == 'bar.click':   # 단추 클릭 — 단추 이름(why)만 남긴다. id · 그 밖 칸은 받지 않는다 (1.0.49)
+        w = d.get('why')
+        if isinstance(w, str) and w in CLICK_BTNS:
+            r['why'] = w
+        v = count(d.get('bt'), 0, 10 ** 13)
+        if v is not None:
+            r['bt'] = v
+        return r
     v = ident(d.get('id'))
     if v:
         r['id'] = v

@@ -23,6 +23,7 @@ const ICON = {
     st_done: svg('<circle cx="12" cy="12" r="9"/><path d="m8 12.5 2.8 2.8L16.5 9"/>'),
     st_cancel: svg('<circle cx="12" cy="12" r="9"/><path d="m5.6 5.6 12.8 12.8"/>'),
     st_later: svg('<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.2 2"/>'),
+    more: svg('<circle cx="5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="19" cy="12" r="1.2"/>'),
     send: svg('<path d="M14.54 21.69a.5.5 0 0 0 .94-.03l6.5-19a.5.5 0 0 0-.64-.64l-19 6.5a.5.5 0 0 0-.03.94l7.93 3.18a2 2 0 0 1 1.11 1.11z"/><path d="m21.85 2.15-10.94 10.94"/>'),
 };
 // 아이콘 단추의 이름 — 마우스를 올리거나 Tab 으로 오면 바로 뜬다(data-tip, CSS). title 은 늦게 떠서 쓰지 않는다
@@ -36,6 +37,7 @@ const TIP = {
     shot: '화면 담기 — 지금 화면을 사진으로 붙입니다 · 브라우저가 「이 탭 공유」를 물으면 허용',
     copyAsk: '복사 — 문의 양식을 클립보드로',
     send: '보내기 (Ctrl+Enter)',
+    more: '더 보기 — 복사 · 화면 표시 · 채팅',
     info: '콕바 정보 · 콕바에 문의 — 버전 · 연결 폴더를 보고, 적은 글은 이 화면 세션이 아니라 forge 세션으로 갑니다',
 };
 // 기록 판 크기 — 이 브라우저에 기억한다. 모서리를 끌면 「직접」 크기로 남는다 (2026-10-28)
@@ -50,19 +52,22 @@ function makeBar(k) {
     const [host, root] = k.makeHost('kokbar-bar', 'bar');
     const tpl = document.createElement('template');
     tpl.innerHTML = `<div class="bar" part="bar">
-  <span class="badge" part="badge"><i aria-hidden="true"></i><span data-label>${esc(k.cfg.label)}</span></span>
-  <button type="button" class="btn ico" data-copy="all" ${ico(TIP.all)}>${ICON.copy}</button>
-  <button type="button" class="btn ico" data-pick ${ico(TIP.pick)}>${ICON.pin}</button>
-  <button type="button" class="btn ico" data-history aria-expanded="false" aria-controls="k-history" ${ico(TIP.history)}>${ICON.history}<b class="need" data-need hidden></b></button>
+  <span class="badge" part="badge"><i aria-hidden="true"></i><span data-label>${esc(k.cfg.label)}</span><b class="dn" aria-hidden="true"></b></span>
+  <button type="button" class="btn ico" data-history aria-expanded="false" aria-controls="k-history" ${ico(TIP.history)}>${ICON.history}<i class="ring" aria-hidden="true"></i><b class="pend" aria-hidden="true"></b><b class="dn" aria-hidden="true"></b><b class="need" data-need hidden></b></button>
   <button type="button" class="btn icx wk-chip" data-wk-chip hidden aria-label="열린 업무" title="열린 업무 — 완료 · 취소 아닌 업무 문의. 눌러서 기록 「업무」 탭">업무 <b data-wk-n></b></button>
-  <button type="button" class="btn ico" data-marks data-on="true" aria-expanded="false" aria-controls="k-marks" ${ico(TIP.marks)}>${ICON.marks}<b class="mk-n" data-mk-n hidden></b></button>
+  <button type="button" class="btn ico" data-pick ${ico(TIP.pick)}>${ICON.pin}</button>
+  <button type="button" class="btn icx is-ask" data-ask aria-expanded="false" aria-controls="k-pop" ${ico(TIP.ask)}><i class="dot" aria-hidden="true"></i>${ICON.ask}</button>
+  <button type="button" class="btn ico" data-more aria-haspopup="menu" aria-expanded="false" aria-controls="k-more" ${ico(TIP.more)}>${ICON.more}<i class="ring" aria-hidden="true"></i><b class="dn" aria-hidden="true"></b></button>
+  <div class="more-menu" id="k-more" part="more" role="menu" aria-label="더 보기" hidden>
+    <button type="button" class="btn mi" role="menuitem" tabindex="-1" data-copy="all" ${ico(TIP.all)}>${ICON.copy}<span class="ml">복사</span></button>
+    <button type="button" class="btn mi" role="menuitem" tabindex="-1" data-marks data-on="true" aria-expanded="false" aria-controls="k-marks" ${ico(TIP.marks)}>${ICON.marks}<span class="ml">화면 표시</span><b class="mk-n" data-mk-n hidden></b></button>
+  </div>
   <div class="mk-menu" id="k-marks" part="marks" role="dialog" aria-label="화면 표시" hidden>
     <b>이 화면에서 물은 곳</b>
     <div class="mk-modes" role="group" aria-label="보일 것"><button type="button" aria-pressed="false" data-mk-mode="open" title="처리 전 · 진행 · 확인 필요 + ★ 다시 보기">처리 중 + ★</button><button type="button" aria-pressed="false" data-mk-mode="all" title="완료한 문의까지(취소는 빼고)">완료까지</button><button type="button" aria-pressed="false" data-mk-mode="off" title="핀을 숨긴다 — 이 프로젝트에서 기억">끔</button></div>
     <small data-mk-info></small>
     <ol class="mk-list" data-mk-list hidden></ol>
   </div>
-  <button type="button" class="btn icx is-ask" data-ask aria-expanded="false" aria-controls="k-pop" ${ico(TIP.ask)}><i class="dot" aria-hidden="true"></i>${ICON.ask}</button>
   <div class="history" id="k-history" part="history" role="region" aria-label="문의 기록" hidden>
     <div class="h-head"><b>문의 기록</b><small data-h-count></small><button type="button" class="h-find" data-h-find aria-expanded="false" aria-controls="k-hq" aria-label="기록 찾기" title="찾기 — 글 · 답 · 번호 · 화면">${ICON.find}</button><button type="button" class="h-close" data-h-close aria-label="기록 닫기" title="닫기">×</button>
       <span class="sizes" role="group" aria-label="판 크기">${H_SIZES.map(([v, t, tip]) => `<button type="button" data-h-size="${v}" aria-pressed="false" title="${tip}">${t}</button>`).join('')}</span>
@@ -101,6 +106,7 @@ function makeBar(k) {
   </div>
 </div>`;
     root.append(tpl.content);
+    kqBind(root);   // 긴 내 질문 접기 (1.0.48)
     const $ = (s) => root.querySelector(s);
     const bar = $('.bar'), badge = $('.badge'), pop = $('.pop'), ta = $('.pop textarea'), hist = $('.history'), list = $('[data-h-list]'), logsBox = $('.logs');
 
@@ -204,7 +210,7 @@ function makeBar(k) {
     };
     // 입력 칸에 적힌 값은 남기지 않는다(비밀번호 · 고객 이름 등) — 단추 모양 input 의 글자만 (codex 1.0.35)
     const btnVal = (el) => el.tagName === 'INPUT' && /^(button|submit|reset)$/i.test(el.type) ? el.value : '';
-    const innerOf = (el) => /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) ? '' : el.innerText;   // textarea 기본 본문 · select 항목도 안 남긴다 (codex 1.0.35)
+    const innerOf = (el) => /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) ? '' : el.querySelector(IGN) ? textSafe(el) : el.innerText;   // 안에 가림 조각(data-kokbar-ignore)이 끼어 있으면 그 자리는 「(가림)」 (1.0.47)   // textarea 기본 본문 · select 항목도 안 남긴다 (codex 1.0.35)
     const MODAL_SEL = 'dialog, [role="dialog"], [aria-modal="true"], .modal';
     const boxShown = (b) => { if ( ! shown(b) || b.tagName === 'DIALOG' && ! b.open ) return false; const cs = getComputedStyle(b); return cs.visibility !== 'hidden' && +cs.opacity > 0; };
     const maskPII = (t) => String(t).replace(/[\w.+-]+@[\w-]+(\.[\w-]+)+/g, '●').replace(/\+?\d[\d -]{7,}\d/g, '●').replace(/\d{4,}/g, '●');   // 열린 창 제목의 이메일 · 전화 · 긴 숫자 (codex 1.0.35)
@@ -212,15 +218,15 @@ function makeBar(k) {
         const lines = [];
         let section = null;   // 제목 없는 form 같은 칸은 건너뛰고 위 카드 제목까지 (1.0.31)
         for ( let s = el.closest(D.section), i = 0; s && ! section && i < 6; s = s.parentElement?.closest(D.section), i++ ) section = s.querySelector(D.heading);
-        if ( section ) lines.push(`구역: ${short(section.textContent, 40)}`);
+        if ( section ) lines.push(`구역: ${short(textSafe(section), 40)}`);
         const label = el.closest(D.field)?.querySelector(D.fieldLabel);
-        if ( label && label !== el ) lines.push(`칸: ${short(label.textContent, 30)}`);
+        if ( label && label !== el ) lines.push(`칸: ${short(textSafe(label), 30)}`);
         const td = el.closest('td, th');
         if ( td ) {
             const idx = [...td.parentElement.children].indexOf(td);
             const head = td.closest('table')?.querySelectorAll('thead th')[idx];
             const rowNo = td.closest('tbody') ? [...td.closest('tbody').children].indexOf(td.parentElement) + 1 : 0;
-            lines.push(`표: ${head ? `「${short(head.textContent, 20)}」 칸` : `${idx + 1}번째 칸`}${rowNo ? ` · ${rowNo}번째 줄` : ' · 머리글'}`);
+            lines.push(`표: ${head ? `「${short(textSafe(head), 20)}」 칸` : `${idx + 1}번째 칸`}${rowNo ? ` · ${rowNo}번째 줄` : ' · 머리글'}`);
             const rk = rowKey(el); if ( rk ) lines.push(`줄: ${rk}`);   // 줄의 첫 두 칸 글자 — 화면 표시(1.0.34)가 줄이 밀려도 맞는 줄을 찾게
         }
         const text = short(innerOf(el) || btnVal(el) || el.getAttribute('placeholder') || el.getAttribute('title') || el.getAttribute('alt'), 60);
@@ -393,6 +399,7 @@ function makeBar(k) {
     };
     const removePin = (i) => { pins[i]?.mark.remove(); pins.splice(i, 1); placeMarks(); renderPins(); syncPick(); };
     const togglePin = (el) => {
+        if ( ign(el) ) return;   // 가림 요소(data-kokbar-ignore)와 그 아래는 못 짚는다 (1.0.47)
         const at = pins.findIndex((p) => p.el === el);
         if ( at !== -1 ) return removePin(at);
         const mark = Object.assign(document.createElement('div'), { className: 'pin-mark' });
@@ -421,6 +428,8 @@ function makeBar(k) {
         if ( ! picking || drag?.on ) return;
         const el = document.elementFromPoint(e.clientX, e.clientY);
         if ( ! el || ours(el) ) return;
+        if ( ign(el) ) { hoverEl = null; pickBox.style.display = 'none'; pickTag.textContent = '짚을 수 없는 곳'; return; }   // 가림 요소 위 — 강조 없음 (1.0.47)
+        pickBox.style.display = '';
         if ( el !== hoverEl ) { hoverEl = el; sourceOf(el); }   // React 19 소스맵을 누르기 전에 받아 둔다 (1.0.30)
         const r = el.getBoundingClientRect();
         Object.assign(pickBox.style, { left: r.left - 2 + 'px', top: r.top - 2 + 'px', width: r.width + 4 + 'px', height: r.height + 4 + 'px' });
@@ -442,7 +451,7 @@ function makeBar(k) {
     const hits = (els, r) => els.filter((c) => { const b = c.getBoundingClientRect(); return b.width && b.height && b.right > r.left + 2 && b.left < r.right - 2 && b.bottom > r.top + 2 && b.top < r.bottom - 2; });
     const sig = (c) => c.tagName + '.' + [...c.classList].sort().join('.');
     const areaAnchor = (r) => {
-        let el = document.elementsFromPoint(r.left + r.width / 2, r.top + r.height / 2).find((e) => ! ours(e));
+        let el = document.elementsFromPoint(r.left + r.width / 2, r.top + r.height / 2).find((e) => ! ours(e) && ! ign(e));
         for ( let i = 0; el && i < 5; i++, el = el.parentElement ) {
             if ( /^(BODY|HTML)$/.test(el.tagName) ) return null;
             const b = el.getBoundingClientRect();
@@ -463,12 +472,13 @@ function makeBar(k) {
     const anchoredEl = (anchor, q) => ({ area: true, anchor, q, getBoundingClientRect: () => relRect(anchor.getBoundingClientRect(), q) });
     const areaText = (r, scope) => {   // 사각형 안 글자 — 짚을 때(문서 전체)와 다시 찾을 때(기준 안)가 같은 셈
         const inside = [], seen = new Set();
+        const mask = () => { if ( inside[inside.length - 1] !== MASKED ) inside.push(MASKED); };   // 가림 요소 안 글은 「(가림)」 한 번 (1.0.47)
         const tw = document.createTreeWalker(scope, NodeFilter.SHOW_TEXT);
         for ( let t = tw.nextNode(), n = 0; t && n < 4000; t = tw.nextNode(), n++ ) {
             const p = t.parentElement; if ( ! p || ours(p) || ! t.data.trim() || p.closest('input, textarea, select, script, style, noscript, template') ) continue;   // 입력 칸 본문은 안 남긴다 · 한 부모의 글자 조각도 다 센다 (codex 1.0.35)
             if ( p.checkVisibility && ! p.checkVisibility({ opacityProperty: true, visibilityProperty: true }) ) continue;   // 숨은 글자(visibility · opacity 0)는 안 센다 (codex 1.0.35)
             const b = p.getBoundingClientRect();
-            if ( b.left >= r.left - 2 && b.top >= r.top - 2 && b.right <= r.right + 2 && b.bottom <= r.bottom + 2 && b.width ) { seen.add(p); inside.push(t.data.trim()); }
+            if ( b.left >= r.left - 2 && b.top >= r.top - 2 && b.right <= r.right + 2 && b.bottom <= r.bottom + 2 && b.width ) { if ( ign(p) ) mask(); else { seen.add(p); inside.push(t.data.trim()); } }
         }
         return { text: short(inside.join(' · '), 80), seen };
     };
@@ -489,14 +499,14 @@ function makeBar(k) {
         return lines.join('\n');
     };
     k.on(document, 'mousedown', (e) => {
-        if ( ! picking || e.button !== 0 || e.altKey || e.composedPath().some(ours) ) return;   // Alt — 화면 그대로(드롭다운 · 창을 열고 그 안을 짚는다, 1.0.37)
+        if ( ! picking || e.button !== 0 || e.altKey || e.composedPath().some(ours) || ign(e.target) ) return;   // 가림 요소는 끌기도 시작하지 않는다 (1.0.47)   // Alt — 화면 그대로(드롭다운 · 창을 열고 그 안을 짚는다, 1.0.37)
         e.preventDefault();   // 끄는 동안 글자가 선택되지 않게 · 셀렉트 상자가 펼쳐지지 않게
         drag = { x: e.clientX, y: e.clientY, on: false };
     }, true);
     k.on(document, 'mousemove', (e) => {
         if ( ! picking || ! drag ) return;
         if ( ! drag.on && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 8 ) return;
-        drag.on = true;
+        drag.on = true; pickBox.style.display = '';   // 끌기 전에 가림 요소 위를 지나며 숨긴 강조 상자를 끄는 사각형으로 다시 (1.0.47)
         const l = Math.min(drag.x, e.clientX), t = Math.min(drag.y, e.clientY);
         Object.assign(pickBox.style, { left: l + 'px', top: t + 'px', width: Math.abs(e.clientX - drag.x) + 'px', height: Math.abs(e.clientY - drag.y) + 'px' });
         pickTag.textContent = `영역 ${Math.abs(e.clientX - drag.x)}×${Math.abs(e.clientY - drag.y)} — 놓으면 한 곳으로`;
@@ -520,21 +530,40 @@ function makeBar(k) {
         if ( ! picking || e.composedPath().some(ours) ) return;
         if ( e.altKey && ! skipClick ) return;   // Alt+누르기는 화면으로 (1.0.37)
         if ( skipClick ) { e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation(); skipClick = false; return; }
-        e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
         // 키보드로 난 누름(Space · Enter 로 앱 단추, detail 0 · 좌표 0,0)은 그 자리 요소가 아니라 포커스한 요소를 짚는다 (1.0.41, F108)
         const keyed = e.detail === 0 && e.clientX === 0 && e.clientY === 0 && e.target instanceof Element && ! /^(HTML|BODY)$/.test(e.target.tagName);
         const el = keyed ? e.target : document.elementFromPoint(e.clientX, e.clientY);
+        if ( ign(e.target) || ign(el) ) return;   // 가림 요소(data-kokbar-ignore) — 핀을 안 만들고 누름은 앱으로 지나간다, 막대 자신과 같다 (1.0.47)
+        e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
         togglePin(el && ! ours(el) ? el : e.target);
     }, true);
     k.on(document, 'scroll', () => { if ( pins.length ) placeMarks(); }, true);
     k.on(window, 'resize', () => { if ( pins.length ) placeMarks(); });
 
+    // 선택한 글자의 가림 (1.0.47) — 선택이 가림 요소(data-kokbar-ignore)에 걸치면 글 조각을 모아 그 자리만 「(가림)」. 안 걸치면 브라우저가 준 글 그대로
+    const selText = (s) => {
+        const full = String(s ?? '').trim();
+        if ( ! full || ! s.rangeCount ) return full;
+        const r = s.getRangeAt(0);
+        if ( ! [...document.querySelectorAll(IGN)].some((x) => r.intersectsNode(x)) ) return full;
+        if ( ign(r.commonAncestorContainer) ) return MASKED;
+        const parts = [], w = document.createTreeWalker(r.commonAncestorContainer, NodeFilter.SHOW_TEXT);
+        for ( let t = w.nextNode(); t; t = w.nextNode() ) {
+            if ( ! r.intersectsNode(t) || ours(t.parentElement) ) continue;
+            if ( ign(t) ) { if ( parts[parts.length - 1] !== MASKED ) parts.push(MASKED); continue; }
+            let d = t.data;
+            if ( t === r.endContainer ) d = d.slice(0, r.endOffset);
+            if ( t === r.startContainer ) d = d.slice(r.startOffset);
+            parts.push(d);
+        }
+        return parts.join('').replace(/\s+/g, ' ').trim();
+    };
     // 선택한 글자 — 단추를 누르는 순간 선택이 풀리지 않게 mousedown 에서 미리 잡는다(막대 안의 글자는 빼고)
     k.on(document, 'mousedown', (e) => {
         if ( ! e.composedPath().includes(host) ) return;
         const s = getSelection();
         if ( s?.anchorNode && (s.anchorNode === host || host.contains(s.anchorNode)) ) return;
-        const t = String(s ?? '').trim();
+        const t = selText(s);
         if ( t ) picked = t.slice(0, 500);
     }, true);
 
@@ -645,7 +674,7 @@ function makeBar(k) {
     };
     k.bar_onLog = () => { if ( ! logsBox.hidden ) { clearTimeout(renderLogs.t); renderLogs.t = setTimeout(renderLogs, 150); } };
     const openLogs = () => {
-        mkClose(); hist.hidden = true; pop.hidden = true; $('[data-history]').setAttribute('aria-expanded', 'false'); $('[data-ask]').setAttribute('aria-expanded', 'false');
+        moreClose(); mkClose(); hist.hidden = true; pop.hidden = true; $('[data-history]').setAttribute('aria-expanded', 'false'); $('[data-ask]').setAttribute('aria-expanded', 'false');
         logsBox.hidden = false; $('[data-logs]').setAttribute('aria-expanded', 'true');
         dock(); fit(logsBox); renderLogs();
     };
@@ -672,13 +701,21 @@ function makeBar(k) {
         const box = $('[data-lg-att]'); box.hidden = ! logAtt;
         if ( logAtt ) $('[data-lg-att-t]').textContent = `로그 ${logAtt.n}줄 붙임${logAtt.cut ? ` · 앞 ${logAtt.cut}줄 잘림` : ''}`;
     };
+    // ⋯ 더 보기 메뉴 (1.0.49) — 복사 · 화면 표시 · 채팅. Esc · 바깥 누름으로 닫고, ↑ ↓ Home End 로 줄을 옮긴다
+    const moreMenu = $('.more-menu'), moreBtn = $('[data-more]');
+    const moreClose = () => { if ( moreMenu.hidden ) return; moreMenu.hidden = true; moreBtn.setAttribute('aria-expanded', 'false'); };
+    const moreOpen = () => {
+        closePanels(); moreMenu.hidden = false; moreBtn.setAttribute('aria-expanded', 'true'); dock(); fit(moreMenu);
+    };
+    const moreItems = () => [...moreMenu.querySelectorAll('[role=menuitem]')].filter((b) => b.getClientRects().length);
     const closePanels = () => {
         pop.hidden = hist.hidden = logsBox.hidden = true; mkClose(); $('[data-logs]').setAttribute('aria-expanded', 'false');
         $('[data-ask]').setAttribute('aria-expanded', 'false');
         $('[data-history]').setAttribute('aria-expanded', 'false');
+        moreClose();
     };
     const openPop = (focus) => {
-        mkClose(); hist.hidden = true; logsBox.hidden = true; $('[data-logs]').setAttribute('aria-expanded', 'false'); $('[data-history]').setAttribute('aria-expanded', 'false');
+        moreClose(); mkClose(); hist.hidden = true; logsBox.hidden = true; $('[data-logs]').setAttribute('aria-expanded', 'false'); $('[data-history]').setAttribute('aria-expanded', 'false');
         renderPins(); paintLogAtt();
         $('[data-picked]').textContent = picked ? `선택한 글자: "${picked.slice(0, 40)}"` : '글자를 선택해 두면 같이 붙습니다';
         paintWkNote();
@@ -860,7 +897,7 @@ function makeBar(k) {
     const findPin = (p) => {
         const want = pinField(p, '글자').replace(/^"|"$/g, '').replace(/…$/, '').replace(/\s+/g, ' ').trim();
         let cand = [];
-        try { const sel = pinField(p, '요소'); if ( sel ) cand = [...document.querySelectorAll(sel)].filter((el) => ! ours(el) && shown(el)); } catch (e) {}
+        try { const sel = pinField(p, '요소'); if ( sel ) cand = [...document.querySelectorAll(sel)].filter((el) => ! ours(el) && ! ign(el) && shown(el)); } catch (e) {}
         if ( want ) {
             const hit = cand.find((el) => elText(el).startsWith(want));
             if ( hit ) return hit;
@@ -938,7 +975,7 @@ function makeBar(k) {
         //  글자를 그대로 남기지 않는다 — 회원 ID · 이름 같은 칸이 기록 파일에 옮겨지지 않게 (claude 1.0.34)
         const tr = el.closest?.('tbody tr');
         if ( ! tr ) return '';
-        const t = [...tr.children].slice(0, 2).map((c) => normT(c.textContent)).join('\u0001');
+        const t = [...tr.children].slice(0, 2).map((c) => normT(textSafe(c))).join('\u0001');
         if ( ! t.replace(/\u0001/g, '') ) return '';
         let h = 0x811c9dc5;
         for ( let i = 0; i < t.length; i++ ) { h ^= t.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
@@ -950,7 +987,7 @@ function makeBar(k) {
         mkIdx = new Map();
         const w = document.createTreeWalker(document.body, NodeFilter.SHOW_ELEMENT);
         for ( let el = w.nextNode(); el; el = w.nextNode() ) {
-            if ( el.childElementCount > 3 || /^(SCRIPT|STYLE|TEMPLATE|SVG)$/i.test(el.tagName) || ours(el) ) continue;
+            if ( el.childElementCount > 3 || /^(SCRIPT|STYLE|TEMPLATE|SVG)$/i.test(el.tagName) || ours(el) || ign(el) ) continue;
             const raw = normT(el.textContent);
             if ( ! raw || raw.length > 80 ) continue;
             if ( [...el.children].some((c) => normT(c.textContent) === raw) ) continue;   // 가장 안쪽만
@@ -965,7 +1002,7 @@ function makeBar(k) {
         const sel = pinField(p, '기준'), m = pinField(p, '기준 안').match(AREA_Q), was = (pinField(p, '영역').match(/안의 글자 "(.*)"$/) || [])[1];
         if ( ! sel || ! m || ! was ) return null;
         let cand = [];
-        try { cand = [...document.querySelectorAll(sel)].filter((el) => ! ours(el) && shown(el) && (! row || rowKey(el) === row)); } catch (e) {}
+        try { cand = [...document.querySelectorAll(sel)].filter((el) => ! ours(el) && ! ign(el) && shown(el) && (! row || rowKey(el) === row)); } catch (e) {}
         if ( cand.length !== 1 ) return null;
         const el = cand[0], b = el.getBoundingClientRect(), W = +m[5], H = +m[6];
         { const cs = getComputedStyle(el); if ( (cs.overflowY !== 'visible' && el.scrollHeight > el.clientHeight + 1) || (cs.overflowX !== 'visible' && el.scrollWidth > el.clientWidth + 1) ) return null; }   // 그사이 스크롤 상자가 됐으면 못 찾음 (claude 1.0.35)
@@ -1005,7 +1042,7 @@ function makeBar(k) {
         const same = (el) => { const t = elText(el); return cut ? t.startsWith(want) : t === want; };
         const notRow = (el) => ! el.closest('tbody tr');
         let cand = [];
-        try { cand = [...document.querySelectorAll(sel)].filter((el) => ! ours(el) && shown(el)); } catch (e) {}
+        try { cand = [...document.querySelectorAll(sel)].filter((el) => ! ours(el) && ! ign(el) && shown(el)); } catch (e) {}
         const loose = ! row && looseOf(sel), twins = (el) => { if ( ! loose ) return 1; let n = 0; try { n = [...document.querySelectorAll(loose)].filter((x) => ! ours(x) && shown(x) && same(x)).length; } catch (e) { n = 2; } return n; };   // 잘린 글자는 앞부분으로 센다 (codex 1.0.38 1차 P1-3)
         const samePrev = (el) => !! prev?.mem && prev.mem.el === el && el.isConnected && elText(el) === prev.mem.text;   // 마지막 실선 노드 · 그때와 같은 글자 (codex 1.0.38 2차 P2)
         if ( want ) {
@@ -1631,7 +1668,7 @@ function makeBar(k) {
             return `<details class="h-item${it.done ? ' is-done' : ''}${isHere(it) && menuOf(it) === menuNow() ? ' is-menu' : ''}${work ? ' is-work' : ''}" data-ask-id="${esc(it.id)}"${it.src ? ` data-src="${esc(it.src)}"` : ''}${work ? ' data-work="1"' : ''}>`
                 + `<summary>${it.src && it.src !== 'forge' ? '' : `<button type="button" class="h-star" data-star aria-pressed="${isStar(it)}" title="다시 보기 — 별을 켜면 「다시 보기」 탭에 남는다">${isStar(it) ? '★' : '☆'}</button>`}<i class="st" data-state-ico role="img" aria-label="${it.done ? STATES.done : STATES.sent}">${it.done ? ICON.st_done : ICON.st_sent}</i>${src}${inMenu ? '<em class="tag menu-tag" title="지금 메뉴에서 물은 문의">이 메뉴</em>' : ''}${otherMenu ? `<em class="tag other-menu-tag" data-other-menu title="다른 메뉴 · 화면에서 물은 문의 — 확인 필요는 메뉴와 상관없이 전부 보인다">다른 메뉴${menuOf(it) ? ' ' + esc(menuOf(it)) : ''}</em>` : ''}<em class="new-ans" data-new-ans hidden title="펼쳐 본 뒤 새로 온 세션 답">새 답</em><em class="fu-draft" data-fu-draft hidden title="이어서 묻기에 쓰다 만 글이 있다 — 보내면 지워진다">쓰던 글</em><em class="tag" data-kind="${esc(kd)}" title="${it.kind === '답변' ? '옛 종류: 답변' : it.kind_guess ? '종류 줄이 없는 옛 문의 — 글로 추정' : '보낼 때 고른 종류'}">${esc(kd)}${it.kind_guess && ! work ? '?' : ''}</em>${work ? '<span class="wk" data-wk></span>' : ''}`
                 + `<span><b>${esc(head)}</b><small class="h-page" data-page title="${esc((it.screen || '화면 이름 없음') + (pagePath(it) ? ' — ' + pagePath(it) : ''))}">${idTag}${esc(it.screen || '화면 이름 없음')}${pagePath(it) ? `<i>${esc(pagePath(it))}</i>` : ''}</small><small data-sum><span data-st-name>${it.done ? '완료' : it.read ? '읽음' : '안 읽음'}</span> · ${esc(it.at)}${esc(it.src ? ' · ' + it.src : '')}<span data-ans>${it.result ? ' · 답 있음' : ''}</span></small>${cardLine(it)}<small data-chk hidden></small>${work ? `<small class="wk-place" data-wk-place data-req-place="${esc(wkPlace)}"></small>` : ''}</span></summary>`
-                + `<div class="h-body"><p class="h-url">${url}${it.width ? ` · ${esc(it.width)}` : ''}${big}</p>${fu ? `<div class="h-prev" data-prev="${esc(fu)}"><p class="h-prev-wait">↩ 이어 물은 문의 ${esc(fu.slice(0, 5))} — 불러오는 중</p></div><b class="h-now">이번 질문</b>` : ''}<div class="h-req">${fmtText(it.request || '—')}</div>${it.selected ? `<p>선택한 글자: "${esc(it.selected)}"</p>` : ''}`
+                + `<div class="h-body"><p class="h-url">${url}${it.width ? ` · ${esc(it.width)}` : ''}${big}</p>${fu ? `<div class="h-prev" data-prev="${esc(fu)}"><p class="h-prev-wait">↩ 이어 물은 문의 ${esc(fu.slice(0, 5))} — 불러오는 중</p></div><b class="h-now">이번 질문</b>` : ''}<div class="h-req">${kqBox(fmtText(it.request || '—'), 'h|' + qk(it.src, it.id), 5)}</div>${it.selected ? `<p>선택한 글자: "${esc(it.selected)}"</p>` : ''}`
                 + `${pinsHtml}${imgs ? `<div class="h-shots">${imgs}</div>` : ''}${it.result ? `<div class="answer" data-result><b>답</b>${fmtText(it.result, { fold: 4 })}</div>` : ''}`
                 + `<div data-notes></div>${it.src ? '' : '<div class="qa-acts" data-qa hidden><span>확인 필요 — 내 결정을 기다림</span><button type="button" data-mark="완료" title="질문이 풀렸다 — 이대로 닫는다">완료</button><button type="button" class="ghost" data-mark="나중에" title="나중에 한 번에 본다 — 목록 아래 「나중에」 묶음으로">나중에</button></div>'}${it.src ? (it.src === 'forge' && ! it.done ? '<div class="fu"><button type="button" class="ghost" data-done title="다 됐다 — 이 문의를 처리됨으로 닫는다">완료</button></div>' : '') : `<div class="fu"><textarea rows="1" aria-label="이어서 묻기" placeholder="이어서 묻기 — 이 문의에 붙는다 · Enter 보내기 · 사진 붙여넣기"></textarea><button type="button" data-fu>보내기</button><span class="fa" data-fo-box${it.done ? ' hidden' : ''}><button type="button" class="ghost" data-done title="다 됐다 — 이 문의를 처리됨으로 닫는다">완료</button><button type="button" class="ghost" data-cancel>취소</button></span>${FA_HTML}</div><div class="shots" data-fu-shots hidden></div>`}</div></details>`;
         }
@@ -1672,7 +1709,7 @@ function makeBar(k) {
     const prevHtml = (x, wide) => {
         const t = String(x.request || '').replace(/^(?:\[카드 [^\]]+\]\s*)?\[이어서 [0-9a-f]+\]\s*/, '') || '(요청 글 없음)';
         const a = x.answer;
-        return `<div class="h-prev-q"><small><code>${esc(String(x.id).slice(0, 5))}</code> ${esc(String(x.at || '').slice(5))}${x.screen ? ' · ' + esc(x.screen) : ''}</small>${fmtText(t, { fold: wide ? 6 : 3 })}</div>`
+        return `<div class="h-prev-q"><small><code>${esc(String(x.id).slice(0, 5))}</code> ${esc(String(x.at || '').slice(5))}${x.screen ? ' · ' + esc(x.screen) : ''}</small>${kqBox(fmtText(t), 'p|' + qk(x.src || '', x.id), wide ? 4 : 3)}</div>`
             + (a ? `<div class="answer" data-kind="${esc(a.kind || '')}"><b>세션 · ${esc(a.kind || '')}${a.ts ? ' · ' + esc(String(a.ts).slice(5, 16)) : ''}${x.notes > 1 ? ` · 답 ${x.notes} 중 마지막` : ''}</b>${fmtText(a.text, { fold: 4 })}</div>` : '<p class="h-prev-none">아직 답 없음</p>');
     };
     const paintPrev = (box, chain) => {
@@ -1804,7 +1841,7 @@ function makeBar(k) {
     k.keep(((t) => () => clearInterval(t))(setInterval(() => tickChk(root), 30000)));
     const openHistory = async (keep) => {
         const seq = ++hSeq;
-        mkClose(); hist.hidden = false; pop.hidden = true; logsBox.hidden = true; dock(); setSize(hSize); fit(hist);
+        moreClose(); mkClose(); hist.hidden = false; pop.hidden = true; logsBox.hidden = true; dock(); setSize(hSize); fit(hist);
         $('[data-history]').setAttribute('aria-expanded', 'true');
         $('[data-ask]').setAttribute('aria-expanded', 'false');
         const all = $('[data-h-all]');
@@ -1940,11 +1977,20 @@ function makeBar(k) {
         if ( ok ) k.toast('success', cancel ? '취소를 보냈습니다' : '이어서 물었습니다');
     };
 
+    // ── 단추 클릭 기록 (1.0.49) — 막대 단추를 눌렀다는 사실만 trace 에 남긴다(ev bar.click, btn = 단추 이름). 글 · 선택자 · 화면 값은 싣지 않는다
+    const BAR_BTNS = [['[data-history]', 'history'], ['[data-pick]', 'pick'], ['[data-ask]', 'ask'], ['[data-more]', 'more'], ['[data-copy="all"]', 'copy'], ['[data-marks]', 'marks'], ['.is-chat', 'chat'], ['[data-wk-chip]', 'work'], ['.badge', 'kokbar']];
+    const barClick = (t) => {
+        if ( ! t.closest ) return;
+        const hit = BAR_BTNS.find(([sel]) => t.closest(sel));
+        if ( hit ) k.trace?.('bar.click', { why: hit[1] });
+    };
     // ── 누름 · 키 (막대 안)
     root.addEventListener('click', (e) => {
         const t = e.target;
+        barClick(t);
+        if ( t.closest('.more-menu') && ! t.closest('[data-marks]') ) { const had = root.activeElement && moreMenu.contains(root.activeElement); moreClose(); if ( had && t.closest('[data-copy]') ) setTimeout(() => moreBtn.focus(), 30); }   // 복사 · 채팅을 고르면 메뉴는 닫힌다
         if ( t.closest('.badge') && narrow.matches ) {
-            bar.classList.toggle('is-open');
+            bar.classList.toggle('is-open'); if ( ! bar.classList.contains('is-open') ) moreClose();
             badge.setAttribute('aria-expanded', bar.classList.contains('is-open'));
             if ( ! pop.hidden ) fit(pop);
             if ( ! hist.hidden ) fit(hist);
@@ -1997,7 +2043,12 @@ function makeBar(k) {
         }
         const sz = t.closest('[data-h-size]');
         if ( sz ) return setSize(sz.dataset.hSize, true);
+        if ( t.closest('[data-more]') ) {
+            if ( ! moreMenu.hidden ) return moreClose();
+            moreOpen(); return void moreItems()[0]?.focus();
+        }
         if ( t.closest('[data-marks]') ) {
+            moreClose();
             if ( ! mkMenu.hidden ) return mkClose();
             closePanels(); mkMenu.hidden = false; dock(); mkBtn.setAttribute('aria-expanded', 'true'); fit(mkMenu); mkPaint();
             return void $(`[data-mk-mode="${mkMode}"]`)?.focus();
@@ -2073,7 +2124,14 @@ function makeBar(k) {
     root.addEventListener('keydown', (e) => {
         if ( e.target === ta && e.key === 'Enter' && (e.ctrlKey || e.metaKey) ) { e.preventDefault(); sendAsk(); }
         else if ( e.target.matches('.fu textarea') && e.key === 'Enter' && ! e.shiftKey && ! e.isComposing ) { e.preventDefault(); followUp(e.target.closest('[data-ask-id]')); }
-        else if ( e.key === 'Escape' && ! mkMenu.hidden ) { e.stopPropagation(); e.preventDefault(); mkClose(); mkBtn.focus(); }
+        else if ( e.key === 'Tab' && ! moreMenu.hidden && (e.target === moreBtn || moreMenu.contains(e.target)) ) moreClose();
+        else if ( e.key === 'Escape' && ! moreMenu.hidden ) { e.stopPropagation(); e.preventDefault(); moreClose(); moreBtn.focus(); }
+        else if ( ! moreMenu.hidden && ['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key) && (e.target === moreBtn || moreMenu.contains(e.target)) ) {
+            e.preventDefault(); const it = moreItems(), cur = it.indexOf(e.composedPath()[0]);
+            it[e.key === 'Home' ? 0 : e.key === 'End' ? it.length - 1 : e.key === 'ArrowDown' ? (cur + 1) % it.length : (cur - 1 + it.length) % it.length]?.focus();
+        }
+        else if ( e.key === 'ArrowDown' && e.target === moreBtn ) { e.preventDefault(); moreOpen(); moreItems()[0]?.focus(); }
+        else if ( e.key === 'Escape' && ! mkMenu.hidden ) { e.stopPropagation(); e.preventDefault(); mkClose(); (mkBtn.getClientRects().length ? mkBtn : moreBtn).focus(); }
         else if ( e.key === 'Escape' && ! logsBox.hidden ) { e.stopPropagation(); e.preventDefault(); logsBox.hidden = true; $('[data-logs]').setAttribute('aria-expanded', 'false'); openPop(false); $('[data-logs]').focus(); }
         else if ( e.key === 'Escape' && (! pop.hidden || ! hist.hidden) ) { e.stopPropagation(); e.preventDefault(); closePanels(); $('[data-ask]').focus(); }
         else if ( e.target === badge && (e.key === 'Enter' || e.key === ' ') ) { e.preventDefault(); badge.click(); }
@@ -2086,6 +2144,7 @@ function makeBar(k) {
     // 좁은 화면 — 배지가 펼치기 단추가 된다
     const narrow = matchMedia('(max-width:768px)');
     const syncNarrow = () => {
+        moreClose();
         if ( narrow.matches ) { badge.setAttribute('role', 'button'); badge.tabIndex = 0; badge.setAttribute('aria-expanded', bar.classList.contains('is-open')); badge.setAttribute('aria-label', '콕바 — 눌러서 펼치고 접는다'); }
         else { ['role', 'tabindex', 'aria-expanded', 'aria-label'].forEach((a) => badge.removeAttribute(a)); bar.classList.remove('is-open'); }
     };
@@ -2104,6 +2163,7 @@ function makeBar(k) {
         bar.classList.toggle('is-linked', ok); bar.classList.toggle('is-unlinked', ! ok);
         bar.dataset.link = st;
         $('.dot').classList.toggle('is-on', ok);
+        $('[data-ask]').setAttribute('aria-label', ok ? '문의' : '문의 — ' + (st === 'wrong' ? '다른 프로젝트 수신기' : '연결 끊김'));
         $('[data-ask]').dataset.tip = ok ? '문의 — 작업 세션 수신기가 받는 중 · 「보내기」로 바로 전달' : '문의 — ' + linkTip().replace(' — 「문의」는', ' · 「보내기」는');
         const note = $('[data-link-note]');
         if ( note ) {
@@ -2118,19 +2178,22 @@ function makeBar(k) {
         badge.setAttribute('aria-label', '콕바 — ' + (ok ? '연결됨' : st === 'wrong' ? '다른 프로젝트 수신기' : '연결 끊김 · 다시 시도 중'));
         if ( ! pop.hidden ) fit(pop);
     };
-    const paintSent = (state) => {
+    const paintSent = (state, n) => {
         if ( state ) bar.dataset.sent = state; else delete bar.dataset.sent;
+        const pend = $('[data-history] .pend'); pend.textContent = state === 'busy' ? String(n || 1) : '';   // 기록 단추 모서리 — 처리 중 건수 (1.0.49)
         $('[data-label]').textContent = SENT_TEXT[state] || k.cfg.label;
         badge.title = (k.linked && SENT_TIP[state]) || (k.linked === null ? '세션 수신 확인 중' : linkTip());
     };
     badge.title = '세션 수신 확인 중';
 
     // 채팅 단추 — 「문의」 앞에 끼운다. tip 을 주면 아이콘 단추(이름은 data-tip · aria-label)
-    const addButton = (html, onClick, tip) => {
+    //  1.0.49 — 단추는 ⋯ 메뉴 안 줄(아이콘 + 이름)로 들어간다. label 이 이름
+    const addButton = (html, onClick, tip, label) => {
         const b = document.createElement('button');
-        b.type = 'button'; b.className = tip ? 'btn icx' : 'btn'; b.innerHTML = html; b.onclick = onClick;
-        if ( tip ) { b.dataset.tip = tip; b.setAttribute('aria-label', tip.split(' — ')[0]); }
-        $('[data-ask]').before(b);
+        b.type = 'button'; b.className = 'btn mi'; b.setAttribute('role', 'menuitem'); b.tabIndex = -1;
+        b.innerHTML = html + `<span class="ml">${esc(label || (tip || '').split(' — ')[0])}</span>`; b.onclick = onClick;
+        if ( tip ) b.setAttribute('aria-label', (label || tip.split(' — ')[0]));
+        moreMenu.append(b);
         return b;
     };
 
@@ -2152,7 +2215,7 @@ function makeBar(k) {
     });
     // 막대 자리를 막대가 받나 — 배지 가운데 점의 elementFromPoint. 배지가 안 보이거나 화면 밖이면 모른다(null)
     const barHit = () => {
-        const bd = root.querySelector('.badge'), r = bd?.getBoundingClientRect();
+        const bd = [root.querySelector('.badge'), root.querySelector('[data-ask]')].find((x) => x?.getClientRects().length), r = bd?.getBoundingClientRect();
         if ( ! r || ! r.width || ! r.height ) return null;
         const x = r.left + r.width / 2, y = r.top + r.height / 2;
         if ( x < 0 || y < 0 || x >= innerWidth || y >= innerHeight ) return null;
@@ -2182,7 +2245,7 @@ function makeBar(k) {
         // 언제 창 안으로 옮기나 (1.0.40, 관리자 앱 신고) — showModal 창은 늘(바깥이 inert). 그 밖의 창은 바쁠 때(짚기 · 판 열림 · 1.0.38 과 같다) 또는
         //   바깥 막대가 실제로 막혔을 때만(barBlocked). 1.0.39 는 창만 열려도 옮겨, 잘리는 창(overflow hidden + translate)에서 막대가 안 보이고 내용이 밀렸다.
         //   막혀서 옮긴 창은 그 창이 열려 있는 동안 그대로 둔다(안에서는 막힘을 다시 잴 수 없다)
-        const busy = picking || ! pop.hidden || ! hist.hidden || ! mkMenu.hidden || !! actBox;
+        const busy = picking || ! pop.hidden || ! hist.hidden || ! mkMenu.hidden || ! moreMenu.hidden || !! actBox;
         const nat = nativeModal(), m = nat || activeModal();
         let why = '';
         if ( nat ) why = 'native';

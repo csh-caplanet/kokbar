@@ -49,6 +49,8 @@ const note = (ask, kind, text, dir) => fs.appendFileSync(path.join(dir || DIR, '
     page.on('download', () => {});
     const bar = (s) => page.locator(`kokbar-bar ${s}`);
     const layer = (s) => page.locator(`kokbar-layer ${s}`);
+    // 1.0.49 — 복사 · 화면 표시 · 채팅은 ⋯ 메뉴 안 (좁은 화면이면 접힌 콕바 단추부터 펼친다)
+    const menuClick = async (sel) => { if ( ! await page.locator('kokbar-bar [data-more]').isVisible() ) { await page.locator('kokbar-bar .badge').click(); await sleep(250); } if ( ! await page.locator('kokbar-bar .more-menu').isVisible() ) await page.locator('kokbar-bar [data-more]').click(); await page.locator(`kokbar-bar .more-menu ${sel}`).click(); };
     const overflow = () => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     const clip = () => page.evaluate(() => navigator.clipboard.readText());
 
@@ -152,7 +154,7 @@ const note = (ask, kind, text, dir) => fs.appendFileSync(path.join(dir || DIR, '
         // 채팅 — 세션의 말(notes.jsonl) → 처리 중 → 답 옴
         await page.keyboard.press('Escape');
         note(id1, '진행', '보고 있다 — 주문자 칸 폭을 잰다');
-        await page.locator('kokbar-layer .kbc-pill').click();
+        await menuClick('.is-chat');
         check('채팅 답 보임 (진행)', await until(() => layer('.kbc-row.ai', { hasText: '주문자 칸 폭' }).count()));
         check('답 와도 완료 전이면 처리 중', await page.evaluate(() => window.KokbarSent.state) === 'busy');
         // 나머지 3건도 완료로
@@ -303,7 +305,7 @@ const note = (ask, kind, text, dir) => fs.appendFileSync(path.join(dir || DIR, '
 
         // 전체 복사 — 지금 화면(필터)
         await page.locator('input[name=who]').fill('김');
-        await bar('[data-copy="all"]').click();
+        await menuClick('[data-copy="all"]');
         const all = await until(async () => { const t = await clip(); return /지금 화면:/.test(t) && t; });
         check('전체 복사 — 지금 화면 · 주소 조건/탭 등', !! all && /제목: 콕바 시험/.test(all), (all || '').split('\n').slice(0, 7).join(' / '));
 
@@ -328,7 +330,7 @@ const note = (ask, kind, text, dir) => fs.appendFileSync(path.join(dir || DIR, '
         const icons = () => page.evaluate(() => [...document.querySelector('kokbar-bar').shadowRoot.querySelectorAll('.bar > .btn')].map((b) => { const r = b.getBoundingClientRect();
             return { label: b.getAttribute('aria-label'), tip: b.dataset.tip || '', title: b.title, text: [...b.childNodes].filter((n) => ! n.classList?.contains('kbc-n')).map((n) => n.textContent).join('').trim(), svg: !! b.querySelector('svg'), w: Math.round(r.width), h: Math.round(r.height), shown: r.width > 0 }; }));
         const ic = await icons();
-        check('막대 아이콘 단추 (화이트) — 글자 · title 없음 · SVG · 이름표 · 28px 이상', ic.length === 5 && ['전체 복사', '콕 짚기', '기록', '채팅', '문의'].every((w, i) => ic[i].label === w && ic[i].tip.startsWith(w)) && ic.every((x) => ! x.text && ! x.title && x.svg && x.w >= 28 && x.h >= 28), ic);
+        check('막대 아이콘 단추 (화이트) — 글자 · title 없음 · SVG · 이름표 · 28px 이상', ic.length === 4 && ['기록', '콕 짚기', '문의', '더 보기'].every((w, i) => ic[i].label === w && ic[i].tip.startsWith(w)) && ic.every((x) => ! x.text && ! x.title && x.svg && x.w >= 28 && x.h >= 28), ic);
         await bar('[data-history]').hover();
         const tip = await page.evaluate(() => { const b = document.querySelector('kokbar-bar').shadowRoot.querySelector('[data-history]'), a = getComputedStyle(b, '::after'); return { content: a.content, shown: a.display !== 'none' && a.content !== 'none' }; });
         check('올리면 한글 이름표가 바로 뜸', tip.shown && tip.content.includes('기록'), tip);
@@ -358,7 +360,7 @@ const note = (ask, kind, text, dir) => fs.appendFileSync(path.join(dir || DIR, '
         check('375 — 왼쪽 아래 접힘 · 단추 숨김', n1.pos === 'fixed' && n1.left === 8 && n1.visibleButtons === 0 && n1.role === 'button', n1);
         await bar('.badge').click();
         const n2 = await page.evaluate(() => [...document.querySelector('kokbar-bar').shadowRoot.querySelectorAll('.bar > .btn')].filter((b) => b.getClientRects().length).map((b) => b.getAttribute('aria-label')));
-        check('375 — 배지 누르면 복사 · 짚기 · 기록 · 채팅 · 문의 펼침', n2.length === 5 && ['콕 짚기', '기록', '채팅', '문의'].every((w) => n2.some((t) => t.includes(w))), n2);
+        check('375 — 배지 누르면 기록 · 짚기 · 문의 · ⋯ 펼침', n2.length === 4 && ['콕 짚기', '기록', '더 보기', '문의'].every((w) => n2.some((t) => t.includes(w))), n2);
         const small = await page.evaluate(() => [...document.querySelector('kokbar-bar').shadowRoot.querySelectorAll('.bar > .btn')].map((b) => b.getBoundingClientRect()).filter((r) => r.width && (r.width < 28 || r.height < 28)).length);
         check('375 — 펼친 단추 모두 28px 이상', small === 0, small);
         await bar('[data-history]').click();
@@ -407,13 +409,13 @@ const note = (ask, kind, text, dir) => fs.appendFileSync(path.join(dir || DIR, '
             const atSlot = document.querySelector('kokbar-bar').parentElement.id;
             return { ua, atSlot, notes: at.config.notesUrl, title: at.config.chatTitle };
         }, [ASK, UA]);
-        await bar('[data-copy="all"]').click();
+        await menuClick('[data-copy="all"]');
         const atCopy = await until(async () => { const t = await clip(); return /지금 화면/.test(t) && t; });
         check('preset atelier — #kokbar-slot 먼저(문서 순서 아님) · /__notes', pre.ua && pre.atSlot === 'kokbar-slot' && pre.notes === '/__notes' && pre.title === 'Atelier 세션', pre);
         if ( UA ) {
         await page.evaluate(([a, UA]) => window.Kokbar.mount({ askUrl: a, project: 'kokbar-demo', preset: UA, chat: false }), [ASK, UA]);
         await page.evaluate(() => navigator.clipboard.writeText(''));
-        await bar('[data-copy="all"]').click();
+        await menuClick('[data-copy="all"]');
         const uaCopy = await until(async () => { const t = await clip(); return /필터:/.test(t) && t; });
         check(`preset ${UA} — 전체 복사에 필터 · 표 칸`, !! uaCopy && /필터: 주문자=김/.test(uaCopy) && /표 칸: 번호 \| 주문자/.test(uaCopy), (uaCopy || '').split('\n').filter((l) => /필터|표 칸|목록/.test(l)));
         }
@@ -580,11 +582,11 @@ const note = (ask, kind, text, dir) => fs.appendFileSync(path.join(dir || DIR, '
         await fp.goto(PAGE);
         await fp.waitForSelector('kokbar-layer');
         await sleep(4000);
-        const u0 = await fp.evaluate(() => [...document.querySelector('kokbar-layer').shadowRoot.querySelectorAll('.kbc-n.has')].length);
+        const u0 = await fp.evaluate(() => [...document.querySelector('kokbar-layer').shadowRoot.querySelectorAll('.kbc-n.has')].length + document.querySelector('kokbar-bar').shadowRoot.querySelectorAll('.kbc-n.has').length);
         const before = await fp.evaluate(() => window.KokbarChat.rows().filter((r) => r.who === 'ai').length);
         await sleep(1200);
         note('', '진행', '처음 연 뒤 새 답');
-        const u1 = await until(() => fp.evaluate(() => +(document.querySelector('kokbar-layer').shadowRoot.querySelector('.kbc-pill .kbc-n.has')?.textContent || 0)), 8000);
+        const u1 = await until(() => fp.evaluate(() => +(document.querySelector('kokbar-bar').shadowRoot.querySelector('.is-chat .kbc-n.has')?.textContent || 0)), 8000);
         check('처음 열면 안 읽음 0 · 새 답만 셈', before > 0 && u0 === 0 && u1 === 1, { before, u0, u1 });
         await fresh.close();
 

@@ -40,7 +40,7 @@ const PY_DIR = path.join(KOKBAR_ROOT, 'server', 'kokbar_server');
 const WIN = process.platform === 'win32';
 
 // 버전은 Python 판 __init__.py 를 따른다 (둘이 어긋나지 않게). 없으면 이 판의 값.
-let VERSION = '1.0.46', PROTOCOL = 1;
+let VERSION = '1.0.49', PROTOCOL = 1;
 try {
     const init = fs.readFileSync(path.join(PY_DIR, '__init__.py'), 'utf8');
     const v = init.match(/^__version__\s*=\s*["']([^"']+)["']/m);
@@ -2195,9 +2195,10 @@ const TR_PENDING = new Map();   // `${base}\0${day}` → 잠금을 못 잡아 �
 const TR_BID = /^[A-Za-z0-9_-]{8,64}$/, TR_ID = /^[A-Za-z0-9_-]{1,64}$/, TR_WHY = /^[a-z0-9.-]{1,40}$/, TR_VER = /^[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}$/;
 const TR_HOST = /^[A-Za-z0-9.:\[\]-]{1,80}$/, TR_DAY = /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/, TR_AT = /^([01][0-9]|2[0-3]):[0-5][0-9]$/, TR_FILE = /^([0-9]{4}-[0-9]{2}-[0-9]{2})\.jsonl$/, TR_DIGITS = /[0-9]{5,}/;
 const TR_SRCS = ['rx', 'bar', 'say', 'at', 'ui'];
-const TR_BAR_EVS = ['bar.mount', 'conn.up', 'conn.down', 'send.ok', 'send.fail', 'chat.gap', 'bar.error'];
+const TR_CLICK_BTNS = ['history', 'pick', 'ask', 'more', 'copy', 'marks', 'chat', 'work', 'kokbar'];
+const TR_BAR_EVS = ['bar.mount', 'conn.up', 'conn.down', 'send.ok', 'send.fail', 'chat.gap', 'bar.error', 'bar.click'];
 const TR_EVENTS = ['serve.start', 'serve.stop', 'ask.recv', 'ask.reject', 'ask.dup', 'forge.recv', 'note.say', 'ask.done', 'ask.stuck', 'link.state', 'rx.error',
-    'bar.mount', 'conn.up', 'conn.down', 'send.ok', 'send.fail', 'chat.gap', 'bar.error', 'link.send', 'link.drop', 'link.inbox', 'card.source', 'proxy.fail',
+    'bar.mount', 'conn.up', 'conn.down', 'send.ok', 'send.fail', 'chat.gap', 'bar.error', 'bar.click', 'link.send', 'link.drop', 'link.inbox', 'card.source', 'proxy.fail',
     'sync.retry', 'recovered', 'note.link', 'state.set', 'nogo.load', 'nogo.block', 'link.stuck', 'ui.error'];
 const TR_ERR_EVS = ['rx.error', 'bar.error', 'ask.reject', 'ask.stuck', 'conn.down', 'send.fail', 'chat.gap', 'link.drop', 'proxy.fail'];
 const TR_RECV_EVS = ['ask.recv', 'forge.recv'];
@@ -2210,6 +2211,11 @@ function trIdent(v) { return typeof v === 'string' && TR_ID.test(v) ? v : null; 
 function trBuild(t, src, ev, d) {   // trace.build — 모르는 ev · src 면 null, 칸은 허용 목록뿐
     if (!TR_SRCS.includes(src) || !TR_EVENTS.includes(ev)) return null;
     const r = { t, src, ev };
+    if (ev === 'bar.click') {   // 단추 클릭 — 단추 이름(why)만 남긴다 (1.0.49)
+        const w0 = g0(d, 'why'); if (typeof w0 === 'string' && TR_CLICK_BTNS.includes(w0)) r.why = w0;
+        const b0 = trCount(g0(d, 'bt'), 0, 1e13); if (b0 !== null) r.bt = b0;
+        return r;
+    }
     let v = trIdent(g0(d, 'id')); if (v) r.id = v;
     v = trIdent(g0(d, 'cid')); if (v) r.cid = v;
     if (typeof g0(d, 'ok') === 'boolean') r.ok = d.ok;

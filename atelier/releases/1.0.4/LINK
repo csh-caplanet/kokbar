@@ -1,6 +1,6 @@
 # 연동 판 — bin/compat 가 읽는다 (release.sh 가 만든다, 손으로 고치지 않음)
 tool=atelier
-version=1.0.3
+version=1.0.4
 link=1
-kokbar>=1.0.46
+kokbar>=1.0.49
 caps=ask,cards,activity
